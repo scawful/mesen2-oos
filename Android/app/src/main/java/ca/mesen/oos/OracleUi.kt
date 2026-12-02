@@ -1865,7 +1865,19 @@ class OracleUi internal constructor(
             CheatCell("Equip FD", if (fdActive) "ON" else "NOW", fdActive, accentTone = true) { runInventoryAction(Inventory.EQUIP_FIERCE_DEITY) },
         )
 
-        return listOf(row0, row1, row2, row3, row4, row5, row6, row7, row8, row9, row10)
+        val actGear = listOf(
+            "Roc's Feather" to Inventory.FEATHER,
+            "Zora Mask" to Inventory.ZORA_MASK,
+            "Cane of Somaria" to Inventory.SOMARIA,
+        ).map { (name, address) ->
+            val owned = (gear[address] ?: 0) > 0
+            CheatCell(name, if (owned) "ON" else "OFF", owned) { cycleLiveGear(name, address, 1) }
+        } + TestingTools.Cheat.INF_MAGIC_AMMO.let { cheat ->
+            val on = tools.isCheatActive(cheat)
+            CheatCell(cheat.label, if (on) "ON" else "OFF", on) { toggleLiveCheat(cheat) }
+        }
+
+        return listOf(row0, row1, actGear, row2, row3, row4, row5, row6, row7, row8, row9, row10)
     }
 
     private fun cheatsKey(key: Key) {
@@ -3913,7 +3925,7 @@ class OracleUi internal constructor(
 
         private val GEAR_SNAPSHOT_ADDRS = intArrayOf(
             Inventory.SWORD, Inventory.SHIELD, Inventory.ARMOR, Inventory.GLOVES,
-            Inventory.BOOTS, Inventory.FLIPPERS, Inventory.MOON_PEARL,
+            Inventory.FEATHER, Inventory.SOMARIA, Inventory.BOOTS, Inventory.FLIPPERS, Inventory.MOON_PEARL,
             Inventory.ZORA_MASK, Inventory.BUNNY_HOOD, Inventory.DEKU_MASK,
             Inventory.STONE_MASK, Inventory.WOLF_MASK, Inventory.GARO_MASK_OWNED,
             Inventory.STALFOS_MASK_OWNED, Inventory.FROG_MASK_OWNED, Inventory.FIERCE_DEITY_MASK_OWNED,
