@@ -1865,8 +1865,12 @@ class OracleUi internal constructor(
             CheatCell("Equip FD", if (fdActive) "ON" else "NOW", fdActive, accentTone = true) { runInventoryAction(Inventory.EQUIP_FIERCE_DEITY) },
         )
 
-        val actGear = listOf(
-            "Roc's Feather" to Inventory.FEATHER,
+        val featherLevels = arrayOf("Off", "Feather", "Cape")
+        val featherLevel = gear[Inventory.FEATHER] ?: 0
+        val feather = CheatCell("Roc's Feather", featherLevels.getOrElse(featherLevel) { "?" }, featherLevel > 0) {
+            cycleLiveGear("Roc's Feather", Inventory.FEATHER, 2, featherLevels)
+        }
+        val actGear = listOf(feather) + listOf(
             "Zora Mask" to Inventory.ZORA_MASK,
             "Cane of Somaria" to Inventory.SOMARIA,
         ).map { (name, address) ->
