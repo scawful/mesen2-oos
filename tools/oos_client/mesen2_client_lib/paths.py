@@ -23,5 +23,8 @@ LIBRARY_ROOT = REPO_ROOT / "Roms" / "SaveStates" / "library"
 SAVE_DATA_MANIFEST_PATH = _oracle_catalog("save_data_library.json")
 SAVE_DATA_LIBRARY_ROOT = REPO_ROOT / "Roms" / "SaveData" / "library"
 
-# Human-editable save-data "profiles" (item/flag loadouts) live in-repo.
+# Save-data "profiles" (item/flag loadouts): the in-place entries of Data/debug/presets.json are the
+# shared profiles (docs/oracle_shared_conventions.md). Files in SAVE_DATA_PROFILE_DIR still load and
+# win over a preset with the same id; the folder itself was archived out of the repo.
+PRESETS_PATH = _oracle_catalog("presets.json")
 SAVE_DATA_PROFILE_DIR = REPO_ROOT / "Docs" / "Debugging" / "Testing" / "save_data_profiles"

@@ -1,0 +1,56 @@
+{
+  "schema": "oos-artifact/1",
+  "id": "20261207T221530Z-state-d4-boss-door",
+  "kind": "state",
+  "status": "complete",
+  "created_at": "2026-12-07T22:15:30.123Z",
+  "title": "D4 boss door",
+  "note": null,
+  "category": null,
+  "tags": [
+    "d4"
+  ],
+  "source": {
+    "app": "mesen-android",
+    "version": "0.1.58",
+    "build": "1974",
+    "device": "rg353p"
+  },
+  "rom": {
+    "filename": "oos168x.sfc",
+    "sha1": "0e365616014911f7c6ffda04d9a0cf718bb204c2",
+    "crc32": "9109c3a5",
+    "build": "b72"
+  },
+  "game": {
+    "module": 7,
+    "submodule": 0,
+    "indoors": true,
+    "room": 136,
+    "area": 0,
+    "link_x": 4216,
+    "link_y": 4625,
+    "health": 68,
+    "max_health": 80,
+    "game_state": 2,
+    "crystals": 0,
+    "pendants": 0,
+    "location": "Goron Mines room $088"
+  },
+  "files": [
+    {
+      "name": "state.mss",
+      "role": "state",
+      "size": 35,
+      "sha256": "da1a85c7fef8d1aa83497b6ecabb780f90013be3956ed923824a4f2bf2b1910b"
+    },
+    {
+      "name": "thumb.png",
+      "role": "thumbnail",
+      "size": 760,
+      "sha256": "a00db654c6af2946d8322a6cc59f15c27269206f6399df9b3d6af544c1bd369e"
+    }
+  ],
+  "warnings": [],
+  "errors": []
+}

@@ -43,8 +43,20 @@ final class PresetDataTest {
     private static void testBundledPresetsOrderAndMetadata() {
         check(cpData.error == null && presetData.error == null, "parsed without error: " + presetData.error);
         String[] expectedNames = {"FULL", "POST_INTRO", "D1", "D2", "D3", "ZORA", "D5", "GORON", "D7", "D8"};
-        check(presetData.presets.size() == expectedNames.length,
-                "10 presets, got " + presetData.presets.size());
+        // 2026-12-07: the three archived save-data profiles became in-place presets after the milestones.
+        String[] profileNames = {"ALL_ITEMS_NO_PROGRESS", "SOARING_DEBUG", "ZORA_TEMPLE_DEBUG"};
+        check(presetData.presets.size() == expectedNames.length + profileNames.length,
+                "13 presets, got " + presetData.presets.size());
+        for (int i = 0; i < profileNames.length; i++) {
+            PresetData.Preset p = presetData.presets.get(expectedNames.length + i);
+            check(p.name.equals(profileNames[i]), "profile preset " + profileNames[i] + ", got " + p.name);
+            check(p.inPlace && p.checkpoint == null && p.baseCheckpoint.isEmpty(), p.name + " is in-place");
+        }
+        PresetData.Preset soaring = presetData.find("soaring_debug");
+        ProgressionTest.Emu emu = new ProgressionTest.Emu(0x09, 0);
+        String msg = PresetData.applyInPlace(soaring, emu);
+        check(msg.startsWith("Applied SOARING_DEBUG") && (emu.readByte(Inventory.SONG_BITS) & 0x84) == 0x84
+                && emu.readByte(Inventory.SKY_SOARING_LEARNED) == 0xA5, "soaring_debug applies: " + msg);
         for (int i = 0; i < expectedNames.length; i++) {
             PresetData.Preset p = presetData.presets.get(i);
             check(p.name.equals(expectedNames[i]), "preset[" + i + "] = " + expectedNames[i] + ", got " + p.name);

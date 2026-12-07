@@ -112,25 +112,28 @@ def _slot_ref(slot: int) -> SaveSlotRef:
     return SaveSlotRef(slot=slot, main_base=main_base, mirror_base=main_base + SAVE_SLOT_MIRROR_DELTA)
 
 
-def resolve_active_slot(bridge) -> int:
-    """Return 1..3 based on $701FFE (SRAMOFF).
+class ActiveSlotError(ValueError):
+    """$701FFE does not name a save slot; refuse to write SRAM (pass an explicit slot)."""
 
-    In USDASM SaveGameFile:
-      X = $701FFE
-      Y = SaveFileOffsets[X]   (word table; indices 0,2,4)
+
+def resolve_active_slot(bridge) -> int:
+    """Return 1..3 from $701FFE (SRAMOFF), or raise ActiveSlotError.
+
+    In USDASM SaveGameFile X = $701FFE indexes SaveFileOffsets, so only 2/4/6 are valid (slots 1/2/3).
+    Any other value (0 before a file is chosen, garbage after a bad restore) is refused rather than
+    guessed: docs/oracle_shared_conventions.md section 3.4 rule 4.
     """
+    from .oracle_data import active_slot
+
     try:
         raw = bridge.read_memory16(SRAMOFF_ADDR_CPU)
-    except Exception:
-        raw = 0
-
-    # In ALTTP/OOS flow, $701FFE stores table index values 2/4/6 for slots 1/2/3.
-    if raw in (2, 4, 6):
-        return raw // 2
-
-    # Some paths can leave SRAMOFF unset/zero; default to slot 1.
-    if raw == 0:
-        return 1
+    except Exception as exc:
+        raise ActiveSlotError(f"cannot read $701FFE: {exc}") from exc
+    slot = active_slot(int(raw))
+    if slot is None:
+        raise ActiveSlotError(f"$701FFE = 0x{int(raw) & 0xFFFF:04X} is not a save slot (expected 2/4/6); "
+                              "load a save file or pass an explicit slot")
+    return slot
 
     # Fallback: treat it as file index (0..2) if small.
     if 0 <= raw <= 2:

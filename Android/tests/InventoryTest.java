@@ -1,5 +1,8 @@
 package ca.mesen.oos;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -50,7 +53,24 @@ final class InventoryTest {
         throw new AssertionError("Missing row: " + tab + "/" + label);
     }
 
-    public static void main(String[] args) {
+    /** Installs the bundled save_fields.json the way MesenActivity does at startup. */
+    static void installSharedFields() throws Exception {
+        for (String root : new String[]{"Android/app/src/main/assets/oracle", "app/src/main/assets/oracle",
+                "../app/src/main/assets/oracle"}) {
+            File f = new File(root, "save_fields.json");
+            if (f.isFile()) {
+                String problem = Inventory.installJson(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+                if (problem != null) throw new AssertionError(problem);
+                return;
+            }
+        }
+        throw new AssertionError("bundled save_fields.json not found");
+    }
+
+    public static void main(String[] args) throws Exception {
+        testBuiltinFallbackLabels();
+        installSharedFields();
+        testSharedRowsAndOwned();
         testGameplayGating();
         testQuickActions();
         testMaxEverything();
@@ -292,6 +312,33 @@ final class InventoryTest {
         check(ram.sramSyncs > 0, "individual toggles sync SRAM");
     }
 
+    private static void testBuiltinFallbackLabels() {
+        // Before install: built-in catalog, D5 sword names, no companion writes.
+        Inventory.Row sword = row(Inventory.TAB_ITEMS, "Sword");
+        check("Meadow".equals(Inventory.valueText(sword, 2)) && "Master".equals(Inventory.valueText(sword, 4)),
+                "fallback sword names follow sram.asm (D5)");
+        check("Other (9)".equals(Inventory.valueText(sword, 9)), "unknown value keeps its number");
+    }
+
+    private static void testSharedRowsAndOwned() {
+        check(Inventory.installedFields() != null && Inventory.catalog().size() == 279, "279 shared rows installed");
+        check(Inventory.tabs().equals(java.util.Arrays.asList(
+                Inventory.TAB_ITEMS, Inventory.TAB_SONGS, Inventory.TAB_DUNGEONS, Inventory.TAB_STORY)),
+                "tab labels come from save_fields.json");
+        Ram ram = new Ram();
+        Inventory.Row lamp = row(Inventory.TAB_ITEMS, "Lamp");
+        ram.data.put(Inventory.LAMP, 2);
+        check("Other (2)".equals(Inventory.valueText(lamp, Inventory.read(lamp, ram))), "owned row shows Other (2)");
+        Inventory.Row soaringBit = row(Inventory.TAB_SONGS, "SongBit: Soaring");
+        Inventory.toggle(soaringBit, ram, 0);
+        check(ram.readByte(Inventory.SONG_BITS) == 0x84 && ram.readByte(Inventory.SKY_SOARING_LEARNED) == 0xA5
+                && ram.readByte(Inventory.TRAVEL_SPOTS) == 0x01,
+                "Soaring bit sets Active $80, sky token and a bird spot (shared also)");
+        Inventory.Row bombs = row(Inventory.TAB_ITEMS, "Bombs");
+        Inventory.step(bombs, ram, 1);
+        check(ram.readByte(Inventory.BOMBS) == 1, "bombs step");
+    }
+
     private static void testFlagsAndSongs() {
         Ram ram = new Ram();
         Inventory.Row song3 = row(Inventory.TAB_SONGS, "Song 3: Song of Soaring");
@@ -311,7 +358,7 @@ final class InventoryTest {
         Inventory.Row soaring = row(Inventory.TAB_SONGS, "Sky Soaring learned ($A5)");
         Inventory.toggle(soaring, ram, 0);
         check(ram.readByte(Inventory.SKY_SOARING_LEARNED) == 0xA5
-                && "ON ($A5)".equals(Inventory.valueText(soaring, Inventory.read(soaring, ram))),
+                && "ON".equals(Inventory.valueText(soaring, Inventory.read(soaring, ram))),
                 "Sky Soaring toggles to $A5");
         Inventory.toggle(soaring, ram, 0);
         check(ram.readByte(Inventory.SKY_SOARING_LEARNED) == 0, "Sky Soaring toggles back to 0");

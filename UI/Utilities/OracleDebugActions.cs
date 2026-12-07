@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Threading;
+using Mesen.Config;
 using Mesen.Interop;
 using Mesen.Windows;
 using System;
@@ -322,7 +323,8 @@ namespace Mesen.Utilities
 
 				int? slot = OraclePanelBridge.SyncWramSaveToSram();
 				string written = writes > 0 ? $", {writes} raw writes" : "";
-				return OracleActionResult.Ok($"Applied '{profile.Label}': {items} items, {flags} flags{written}; saved to SRAM slot {slot}.");
+				string saved = slot is int s ? $"saved to SRAM slot {s}" : "WRAM only: $701FFE is not a save slot, SRAM not written";
+				return OracleActionResult.Ok($"Applied '{profile.Label}': {items} items, {flags} flags{written}; {saved}.");
 			});
 		}
 
@@ -346,7 +348,9 @@ namespace Mesen.Utilities
 		{
 			return WithPausedEmulation(() => {
 				int? slot = OraclePanelBridge.SyncWramSaveToSram();
-				return OracleActionResult.Ok($"Saved WRAM $7EF000-$7EF4FF to SRAM slot {slot} (main + mirror).");
+				return slot is int s
+					? OracleActionResult.Ok($"Saved WRAM $7EF000-$7EF4FF to SRAM slot {s} (main + mirror).")
+					: OracleActionResult.Fail("$701FFE does not name a save slot (expected 2/4/6); SRAM not written.");
 			});
 		}
 
@@ -368,6 +372,35 @@ namespace Mesen.Utilities
 		/// Save a state into the Oracle state library (same layout as `mesen2_client.py lib-save`),
 		/// plus a PNG of the saved frame. The new entry has status "draft".
 		/// </summary>
+		/// <summary>Also record the capture as an oos-artifact/1 state under the artifact root (OOS_ARTIFACT_ROOT or
+		/// &lt;Mesen home&gt;/Oracle/states/&lt;id&gt;/) so Android and tools list it. Returns a short note for the status line.</summary>
+		private static string WriteStateArtifact(string label, string notes, OraclePanelRuntimeSummary state, RomInfo rom, string romSha1, string statePath, string? pngPath)
+		{
+			if(romSha1.Length != 40) {
+				return "; no oos-artifact (ROM sha1 unavailable)";
+			}
+			try {
+				Dictionary<string, byte[]> files = new() { ["state.mss"] = File.ReadAllBytes(statePath) };
+				if(pngPath != null && File.Exists(pngPath)) {
+					files["thumb.png"] = File.ReadAllBytes(pngPath);
+				}
+				Dictionary<string, object?> game = new() {
+					["module"] = (int)OraclePanelBridge.ReadByte(ModuleAddr), ["submodule"] = state.Submode, ["indoors"] = state.Indoors,
+					["room"] = state.Indoors ? state.DungeonRoom : state.RoomLayout, ["area"] = state.AreaId,
+					["link_x"] = state.LinkX, ["link_y"] = state.LinkY, ["health"] = state.Health, ["max_health"] = state.MaxHealth,
+					["game_state"] = state.GameState, ["crystals"] = state.Crystals, ["pendants"] = state.Pendants,
+					["location"] = state.Indoors ? $"room ${state.DungeonRoom:X3}" : state.AreaName
+				};
+				string version = typeof(OracleDebugActions).Assembly.GetName().Version?.ToString() ?? "";
+				string manifest = OracleSharedData.WriteArtifact(OracleSharedData.ArtifactRoot(ConfigManager.HomeFolder), "state",
+					label.Trim(), files, Path.GetFileName((string)rom.RomPath), romSha1, null, null, version, game,
+					string.IsNullOrWhiteSpace(notes) ? null : notes.Trim());
+				return "; artifact " + Path.GetFileName(Path.GetDirectoryName(manifest));
+			} catch(Exception ex) {
+				return "; oos-artifact not written (" + ex.Message + ")";
+			}
+		}
+
 		public static OracleActionResult CaptureState(string label, IReadOnlyList<string> tags, string notes)
 		{
 			return CaptureState(label, tags, notes, out _);
@@ -414,6 +447,7 @@ namespace Mesen.Utilities
 			}
 
 			RomInfo rom = EmuApi.GetRomInfo();
+			string romSha1 = (EmuApi.GetRomHash(HashType.Sha1) ?? "").Trim().ToLowerInvariant();
 			JsonObject metadata = new() {
 				["module"] = OraclePanelBridge.ReadByte(ModuleAddr),
 				["room"] = state.RoomLayout,
@@ -436,6 +470,8 @@ namespace Mesen.Utilities
 				["summary"] = $"Mode: {state.ModeName} | GameState: {state.GameState}",
 				["rom"] = rom.GetRomName(),
 				["rom_path"] = (string)rom.RomPath,
+				// Restore compatibility key (docs/oracle_shared_conventions.md §3.5).
+				["rom_sha1"] = romSha1.Length == 40 ? romSha1 : null,
 				["screenshot"] = hasPng ? Path.GetFileName(pngPath) : null,
 				["notes"] = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim(),
 				["captured_with"] = "mesen2-oos oracle panel"
@@ -456,8 +492,9 @@ namespace Mesen.Utilities
 
 			string libraryJson = OracleStateLibrary.GetManifestPath();
 			string savedTo = Path.GetRelativePath(projectRoot, statePath);
+			string artifactNote = WriteStateArtifact(label, notes, state, rom, romSha1, statePath, hasPng ? pngPath : null);
 			if(TryPrependLibraryEntry(libraryJson, entry, out string? error)) {
-				return OracleActionResult.Ok($"Saved {savedTo}{(hasPng ? " + .png" : "")} (library id {id}, draft).");
+				return OracleActionResult.Ok($"Saved {savedTo}{(hasPng ? " + .png" : "")} (library id {id}, draft){artifactNote}.");
 			}
 
 			//Keep the capture usable even when the shared library file cannot be updated.

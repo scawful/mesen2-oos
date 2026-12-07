@@ -63,11 +63,7 @@ namespace Mesen.Utilities
 		public static ushort StampSaveChecksum(byte[] block)
 		{
 			if(block == null || block.Length < 0x500) return 0;
-			int total = 0;
-			for(int i = 0; i < 0x4FE; i += 2) {
-				total = (total + block[i] + (block[i + 1] << 8)) & 0xFFFF;
-			}
-			ushort inverse = (ushort)((0x5A5A - total) & 0xFFFF);
+			ushort inverse = (ushort)OracleSharedData.ChecksumFixup(block);
 			block[0x4FE] = (byte)(inverse & 0xFF);
 			block[0x4FF] = (byte)(inverse >> 8);
 			return inverse;
@@ -201,19 +197,8 @@ namespace Mesen.Utilities
 			return null;
 		}
 
-		public static string ResolveDebugDataDirectory()
-		{
-			string? debug = Environment.GetEnvironmentVariable("OOS_DEBUG_DATA");
-			if(!string.IsNullOrWhiteSpace(debug) && Directory.Exists(debug)) return debug;
-			foreach(string name in new[] { "OOS_ROOT", "ORACLE_OF_SECRETS_ROOT" }) {
-				string? root = Environment.GetEnvironmentVariable(name);
-				if(string.IsNullOrWhiteSpace(root)) continue;
-				string candidate = Path.Combine(root, "Data", "debug");
-				if(Directory.Exists(candidate)) return candidate;
-			}
-			string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "src", "hobby", "oracle-of-secrets", "Data", "debug");
-			return Directory.Exists(home) ? home : "";
-		}
+		/// <summary>Shared data-directory rule (OracleSharedData.DebugDataDir); empty when none exists.</summary>
+		public static string ResolveDebugDataDirectory() => OracleSharedData.DebugDataDir() ?? "";
 
 		public static Catalog LoadFromDirectory(string directory)
 		{
@@ -308,27 +293,17 @@ namespace Mesen.Utilities
 
 		private static bool TryParseWrite(JsonElement write, out Write parsed, out string error)
 		{
+			// Exactly one op per write (docs/oracle_shared_conventions.md §3.4); a write with two ops or none is refused.
 			parsed = new Write();
 			error = "";
-			if(Hex(write, "addr") is not int addr) {
-				error = "write is missing a hex addr";
+			try {
+				OracleWrite w = OracleSharedData.ParseWrite(write);
+				parsed = new Write { Addr = w.Address, Op = w.Op, Operand = w.Operand, Name = w.Name };
+				return true;
+			} catch(Exception ex) when(ex is OracleDataException or FormatException or InvalidOperationException) {
+				error = ex.Message;
 				return false;
 			}
-			string name = StringOf(write, "name");
-			if(write.TryGetProperty("value", out JsonElement value) && Hex(value) is int stored) {
-				parsed = new Write { Addr = (uint)addr, Op = "value", Operand = stored & 0xFF, Name = name };
-				return true;
-			}
-			if(write.TryGetProperty("set_bits", out JsonElement setBits) && Hex(setBits) is int set) {
-				parsed = new Write { Addr = (uint)addr, Op = "set_bits", Operand = set & 0xFF, Name = name };
-				return true;
-			}
-			if(write.TryGetProperty("clear_bits", out JsonElement clearBits) && Hex(clearBits) is int clear) {
-				parsed = new Write { Addr = (uint)addr, Op = "clear_bits", Operand = clear & 0xFF, Name = name };
-				return true;
-			}
-			error = "write has no value, set_bits, or clear_bits";
-			return false;
 		}
 
 		private static JsonElement? FindHex(JsonElement rows, string key, int want)

@@ -57,12 +57,13 @@ namespace Mesen.Utilities
 		{
 			byte[] block = DebugApi.GetMemoryValues(MemoryType.SnesMemory, 0x7EF000, 0x7EF4FF);
 			if(block.Length != 0x500) throw new InvalidOperationException("Could not read the save block.");
+			int raw = DebugApi.GetMemoryValue(MemoryType.SnesSaveRam, 0x1FFE)
+				| (DebugApi.GetMemoryValue(MemoryType.SnesSaveRam, 0x1FFF) << 8);
+			int slot = OracleSharedData.ActiveSlot(raw)
+				?? throw new InvalidOperationException($"$701FFE = ${raw:X4} is not a save slot; SRAM not written.");
 			OraclePlayCatalog.StampSaveChecksum(block);
 			Write(0x7EF4FE, block[0x4FE]);
 			Write(0x7EF4FF, block[0x4FF]);
-			int raw = DebugApi.GetMemoryValue(MemoryType.SnesSaveRam, 0x1FFE)
-				| (DebugApi.GetMemoryValue(MemoryType.SnesSaveRam, 0x1FFF) << 8);
-			int slot = raw is 2 or 4 or 6 ? raw / 2 : 1;
 			int baseAddr = (slot - 1) * 0x500;
 			DebugApi.SetMemoryValues(MemoryType.SnesSaveRam, (uint)baseAddr, block, block.Length);
 			DebugApi.SetMemoryValues(MemoryType.SnesSaveRam, (uint)(baseAddr + 0xF00), block, block.Length);

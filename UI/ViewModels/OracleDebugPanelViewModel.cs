@@ -316,9 +316,22 @@ namespace Mesen.ViewModels
 			}
 		}
 
-		public string ExecutePlayJump()
+		public async Task<string> ExecutePlayJumpAsync()
 		{
-			string result = OraclePlayJump.Execute(SelectedPlayJump!);
+			OraclePlayCatalog.Jump? jump = SelectedPlayJump;
+			string result;
+			if(jump != null && !jump.Unsupported && jump.Kind is "checkpoint" or "warp-entrance" or "warp-area") {
+				// One engine for story jumps (docs/oracle_shared_conventions.md §3.3): OracleCheats primes
+				// the world, waits for the load to settle and verifies, which OraclePlayJump does not.
+				OracleActionResult r = await Task.Run(() => jump.Kind switch {
+					"checkpoint" => OracleCheats.ApplyCheckpoint(jump.Id),
+					"warp-entrance" => OracleCheats.WarpToEntrance(OracleCheats.ParseHex(jump.Id)),
+					_ => OracleCheats.WarpToArea(OracleCheats.ParseHex(jump.Id))
+				});
+				result = (r.Success ? "Jumped: " : "Jump failed: ") + r.Message;
+			} else {
+				result = OraclePlayJump.Execute(jump!);
+			}
 			StatusLine = result;
 			AppendLog("play-jump", result.StartsWith("Jump") || result.StartsWith("Loaded"), result);
 			return result;

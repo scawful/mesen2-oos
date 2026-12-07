@@ -117,7 +117,7 @@ public final class PresetData {
                 for (int w : base.writes) writes.add(w);
             }
             for (Object w : MiniJson.array(obj.get("writes"))) {
-                int[] op = CheckpointData.writeOp(MiniJson.object(w));
+                int[] op = CheckpointData.writeOp(MiniJson.object(w), true);
                 writes.add(op[0]);
                 writes.add(op[1]);
                 writes.add(op[2]);
@@ -152,7 +152,7 @@ public final class PresetData {
             return new Progression.Checkpoint(
                     id, label, beat, plan.kind, plan.target, plan.cacheExit, plan.area,
                     plan.viaRoom, plan.primeEntrance, plan.room,
-                    expectModules, expectRoom, expectArea, new String[]{id}, packed);
+                    expectModules, expectRoom, expectArea, new String[]{id}, packed, plan.fallRoom);
         }
         if (base == null) {
             throw new IllegalArgumentException(id + " has neither location nor base_checkpoint");
@@ -160,6 +160,6 @@ public final class PresetData {
         return new Progression.Checkpoint(
                 id, label, beat, base.kind, base.target, base.cacheExit, base.area,
                 base.viaRoom, base.primeEntrance, base.room,
-                expectModules, expectRoom, expectArea, new String[]{id}, packed);
+                expectModules, expectRoom, expectArea, new String[]{id}, packed, base.fallRoom);
     }
 }

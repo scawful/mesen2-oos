@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="../../UI/Utilities/OraclePlayCatalog.cs" />
     <Compile Include="../../UI/Utilities/OraclePlayJump.cs" />
+    <Compile Include="../../UI/Utilities/OracleSharedData.cs" />
     <Compile Include="Program.cs" />
   </ItemGroup>
 </Project>

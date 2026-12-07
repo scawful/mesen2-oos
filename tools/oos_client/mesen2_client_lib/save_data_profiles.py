@@ -1,6 +1,8 @@
 """Human-editable save-data profiles (item/flag loadouts).
 
-Profiles are JSON files stored under `Docs/Debugging/Testing/save_data_profiles/`.
+Profiles are the in-place presets in Oracle `Data/debug/presets.json` (shared with the desktop and
+Android frontends), plus any JSON files under `Docs/Debugging/Testing/save_data_profiles/` (a file
+wins over a preset with the same id).
 
 Format (version 1):
 {
@@ -24,7 +26,8 @@ from pathlib import Path
 from typing import Any
 
 from .constants import ITEMS, STORY_FLAGS, SAVEFILE_WRAM_SIZE, SAVEFILE_WRAM_START, OracleRAM
-from .paths import SAVE_DATA_PROFILE_DIR
+from .paths import PRESETS_PATH, SAVE_DATA_PROFILE_DIR
+from . import oracle_data
 from .item_profiles import GOLDSTAR_MIGRATED, item_address, decode_legacy_portalrod
 
 
@@ -66,27 +69,60 @@ def profile_dir() -> Path:
     return Path(SAVE_DATA_PROFILE_DIR)
 
 
-def list_profiles() -> list[SaveDataProfile]:
-    root = profile_dir()
-    if not root.exists():
-        return []
-    profiles: list[SaveDataProfile] = []
-    for p in sorted(root.glob("*.json")):
-        try:
-            data = json.loads(p.read_text())
-            profiles.append(SaveDataProfile(path=p, data=data))
-        except Exception:
+def presets_path() -> Path:
+    return Path(PRESETS_PATH)
+
+
+def _preset_profiles() -> dict[str, SaveDataProfile]:
+    """In-place presets from Data/debug/presets.json as profiles (id -> profile)."""
+    path = presets_path()
+    if not path.is_file():
+        return {}
+    presets = oracle_data.load_presets(path.parent)
+    out: dict[str, SaveDataProfile] = {}
+    for pid, preset in presets.items():
+        if not preset.get("in_place"):
             continue
-    return profiles
+        out[pid] = SaveDataProfile(path=path, data={
+            "version": 1, "id": pid, "label": preset.get("label") or pid,
+            "description": preset.get("notes") or "", "preset_writes": preset.get("writes", []),
+        })
+    return out
+
+
+def list_profiles() -> list[SaveDataProfile]:
+    profiles: dict[str, SaveDataProfile] = {}
+    try:
+        profiles.update(_preset_profiles())
+    except (oracle_data.OracleDataError, ValueError, OSError):
+        pass
+    root = profile_dir()
+    if root.exists():
+        for p in sorted(root.glob("*.json")):
+            try:
+                data = json.loads(p.read_text())
+            except Exception:
+                continue
+            prof = SaveDataProfile(path=p, data=data)
+            profiles[prof.profile_id] = prof
+    return [profiles[k] for k in sorted(profiles)]
 
 
 def load_profile(name_or_path: str) -> SaveDataProfile:
     p = Path(name_or_path)
-    if not p.suffix and "/" not in name_or_path and "\\" not in name_or_path:
+    by_id = not p.suffix and "/" not in name_or_path and "\\" not in name_or_path
+    if by_id:
         p = profile_dir() / f"{name_or_path}.json"
     p = p.expanduser()
     if not p.exists():
-        raise FileNotFoundError(f"Profile not found: {p}")
+        if by_id:
+            presets = _preset_profiles()
+            if name_or_path in presets:
+                return presets[name_or_path]
+            all_presets = oracle_data.load_presets(presets_path().parent) if presets_path().is_file() else {}
+            if name_or_path in all_presets:
+                raise ValueError(f"Preset '{name_or_path}' is not in-place (it warps); apply it as a preset, not a profile")
+        raise FileNotFoundError(f"Profile not found: {p} (and no in-place preset '{name_or_path}' in {presets_path()})")
     data = json.loads(p.read_text())
     return SaveDataProfile(path=p, data=data)
 
@@ -224,7 +260,26 @@ def iter_profile_expectations(profile: SaveDataProfile, item_profile: str | None
                 )
             )
 
+    for write_entry in data.get("preset_writes") or []:
+        # Shared preset writes: exactly one op each (docs/oracle_shared_conventions.md §3.4).
+        addr, op, operand, mode = oracle_data.validate_write(write_entry, allow_mode=True)
+        if op == "value" and mode == "max":
+            raise ValueError(f"0x{addr:06X}: preset mode 'max' needs the live value; apply it as a preset")
+        persistent = is_persistent_save_address(addr)
+        if op == "value" and mode == "set":
+            expectations.append(ProfileExpectation(kind="write", name=f"0x{addr:06X}", addr=addr, size=1,
+                                                   value=operand, persistent=persistent))
+        else:
+            on = op != "clear_bits"
+            expectations.append(ProfileExpectation(kind="bits", name=f"0x{addr:06X}", addr=addr, size=1,
+                                                   value=on, mask=operand, persistent=persistent))
+
     return expectations
+
+
+def bits_match(raw: int, op: "ProfileExpectation") -> bool:
+    mask = int(op.mask or 0)
+    return (raw & mask) == (mask if op.value else 0)
 
 
 def summarize_expectations(expectations: list[ProfileExpectation]) -> dict[str, int]:
@@ -354,6 +409,19 @@ def _apply_op(client, op: ProfileExpectation, dry_run: bool, actions: list[str])
         else:
             actions.append(f"write8:{op.addr:06X}={value:02X}({mem_name})")
             if not dry_run and not client.bridge.write_memory(op.addr, value, memtype=memtype):
+                raise RuntimeError(f"Failed write8 at 0x{op.addr:06X}")
+        return
+
+    if op.kind == "bits":
+        mask = int(op.mask or 0)
+        verb = "set_bits" if op.value else "clear_bits"
+        actions.append(f"{verb}:{op.addr:06X}&{mask:02X}")
+        if not dry_run:
+            data = client.bridge.read_block(op.addr, 1)
+            if len(data) != 1:
+                raise RuntimeError(f"Failed read at 0x{op.addr:06X}")
+            new = (data[0] | mask) if op.value else (data[0] & ~mask & 0xFF)
+            if not client.bridge.write_memory(op.addr, new):
                 raise RuntimeError(f"Failed write8 at 0x{op.addr:06X}")
         return
 

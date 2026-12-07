@@ -12,9 +12,12 @@ import java.util.TreeMap;
 
 /**
  * Oracle save-block inventory and progression editor for the compose UI.
- * Addresses are sourced from Core/sram.asm and Data/debug/checkpoints.json.
- * Every write targets the WRAM save mirror ($7EF000-$7EF4FF) and calls
- * {@link Memory#syncSram()} so edits survive battery save/reload.
+ * Rows come from the shared assets/oracle/save_fields.json (Oracle Data/debug)
+ * once {@link #install(SaveFields)} runs; the built-in catalog below is only the
+ * fallback when that asset is missing (it has no companion writes). Every edit
+ * goes through {@link SaveFields#edit}, so companion bytes ('also') match desktop
+ * and tools/oos_client. Every write targets the WRAM save mirror ($7EF000-$7EF4FF)
+ * and calls {@link Memory#syncSram()} so edits survive battery save/reload.
  * Writes are gated on normal play (module $07/$09/$0B, submodule 0).
  */
 final class Inventory {
@@ -29,8 +32,19 @@ final class Inventory {
         final int mask;
         final Kind kind;
         final String[] names;
+        /** Shared field this row edits (read, text, clamp and companion writes). */
+        final SaveFields.Field field;
 
         Row(String tab, String label, int addr, int max, int step, int mask, Kind kind, String[] names) {
+            this(tab, label, addr, max, step, mask, kind, names, SaveFields.Field.plain(
+                    "builtin_" + Integer.toHexString(addr) + "_" + Integer.toHexString(mask),
+                    tab, label, kind.name().toLowerCase(Locale.ROOT), addr,
+                    kind == Kind.FLAG ? mask : 0, kind == Kind.FLAG || kind == Kind.SONG ? 1 : max,
+                    Math.max(1, step), kind == Kind.SONG ? mask : 0, names));
+        }
+
+        Row(String tab, String label, int addr, int max, int step, int mask, Kind kind, String[] names,
+            SaveFields.Field field) {
             this.tab = tab;
             this.label = label;
             this.addr = addr;
@@ -39,12 +53,11 @@ final class Inventory {
             this.mask = mask;
             this.kind = kind;
             this.names = names;
+            this.field = field;
         }
     }
 
-    interface Memory {
-        int readByte(int address);
-        boolean writeByte(int address, int value);
+    interface Memory extends SaveFields.Mem {
         boolean writeWord(int address, int value);
         default boolean syncSram() { return true; }
     }
@@ -238,7 +251,7 @@ final class Inventory {
     static final String EQUIP_FIERCE_DEITY = "Equip Fierce Deity";
     static final String HEAVY_SWORD = "Heavy sword (broken)";
 
-    private static final String[] SWORDS = {"None", "Fighter", "Master", "Tempered", "Golden"};
+    private static final String[] SWORDS = {"None", "Fighter", "Meadow", "Tempered", "Master"};
     private static final String[] SHIELDS = {"None", "Fighter", "Fire", "Mirror"};
     private static final String[] ARMORS = {"Green", "Blue", "Red"};
     private static final String[] GLOVE_NAMES = {"None", "Power Glove", "Titan's Mitt"};
@@ -276,11 +289,49 @@ final class Inventory {
             "Tower of Hera", "Thieves Town", "Turtle Rock", "Ganons Tower"
     };
 
-    private static final List<Row> CATALOG = buildCatalog();
+    private static volatile List<Row> CATALOG = buildCatalog();
+    private static volatile SaveFields installed;
 
     private Inventory() {}
 
+    /** Use the shared save_fields.json rows (labels, names, max, companion writes) from now on. */
+    static synchronized void install(SaveFields fields) {
+        if (fields == null) return;
+        List<Row> rows = new ArrayList<>();
+        for (SaveFields.Field f : fields.fields) {
+            String tab = fields.tabs.containsKey(f.tab) ? fields.tabs.get(f.tab) : f.tab;
+            Kind kind = Kind.valueOf(f.kind.toUpperCase(Locale.ROOT));
+            int addr = f.addr < 0 ? 0 : f.addr;
+            switch (kind) {
+                case FLAG: rows.add(new Row(tab, f.label, addr, 1, 0, f.mask, kind, null, f)); break;
+                case SONG: rows.add(new Row(tab, f.label, addr, 1, 0, f.threshold, kind, null, f)); break;
+                case BITS: rows.add(new Row(tab, f.label, addr, 0xFF, 0, 0, kind, null, f)); break;
+                case ACTION: rows.add(new Row(tab, f.label, 0, 0, 0, 0, kind, null, f)); break;
+                default: rows.add(new Row(tab, f.label, addr, f.max, f.step, 0, kind, f.names, f));
+            }
+        }
+        CATALOG = Collections.unmodifiableList(rows);
+        installed = fields;
+    }
+
+    /** Parses and installs the bundled asset text; returns null or the reason it was not used. */
+    static String installJson(String saveFieldsJson) {
+        if (saveFieldsJson == null) return SaveFields.ASSET + " is not bundled; using the built-in catalog";
+        try {
+            install(SaveFields.parse(saveFieldsJson));
+            return null;
+        } catch (RuntimeException e) {
+            return SaveFields.ASSET + ": " + e.getMessage() + "; using the built-in catalog";
+        }
+    }
+
+    static SaveFields installedFields() {
+        return installed;
+    }
+
     static List<String> tabs() {
+        SaveFields fields = installed;
+        if (fields != null && !fields.tabs.isEmpty()) return new ArrayList<>(fields.tabs.values());
         List<String> tabs = new ArrayList<>();
         tabs.add(TAB_ITEMS);
         tabs.add(TAB_SONGS);
@@ -645,14 +696,7 @@ final class Inventory {
 
     /** Current value, or -1 when it cannot be read. FLAG/SONG return 1 (set) or 0 (clear). */
     static int read(Row row, Memory memory) {
-        if (row.kind == Kind.ACTION) return 0;
-        int lo = memory.readByte(row.addr);
-        if (lo < 0) return -1;
-        if (row.kind == Kind.FLAG) return (lo & row.mask) != 0 ? 1 : 0;
-        if (row.kind == Kind.SONG) return lo >= row.mask ? 1 : 0;
-        if (row.kind != Kind.WORD) return lo;
-        int hi = memory.readByte(row.addr + 1);
-        return hi < 0 ? -1 : lo | (hi << 8);
+        return SaveFields.read(row.field, memory);
     }
 
     static String valueText(Row row, int value) {
@@ -664,15 +708,24 @@ final class Inventory {
                     ? String.format(Locale.ROOT, "ON ($%02X)", row.mask)
                     : String.format(Locale.ROOT, "OFF ($%02X)", row.mask);
         }
-        if (row.kind == Kind.SONG) return value != 0 ? "ON" : "OFF";
-        if (row.addr == SKY_SOARING_LEARNED) {
-            return value == SKY_SOARING_TOKEN
-                    ? "ON ($A5)"
-                    : (value == 0 ? "OFF" : String.format(Locale.ROOT, "OFF ($%02X)", value));
+        return SaveFields.text(row.field, value);
+    }
+
+    /**
+     * One-byte edit by address through the installed shared field (clamp + companion writes),
+     * then SRAM sync. Used by the live gear grid. Plain write when no shared field covers addr.
+     */
+    static boolean writeField(int addr, int value, Memory memory) {
+        SaveFields fields = installed;
+        SaveFields.Field f = fields == null ? null : fields.at(addr, 0);
+        boolean ok;
+        if (f != null && !"flag".equals(f.kind) && !"song".equals(f.kind)) {
+            SaveFields.Edit e = SaveFields.edit(f, memory, value, null, false);
+            ok = e.written && e.companionsWritten;
+        } else {
+            ok = memory.writeByte(addr, value);
         }
-        if (row.names != null && value < row.names.length) return row.names[value];
-        if (row.max == 1) return value == 0 ? "no" : (value == 1 ? "yes" : Integer.toString(value));
-        return Integer.toString(value);
+        return ok && memory.syncSram();
     }
 
     /** Null during normal play; otherwise why writes are refused. */
@@ -691,8 +744,9 @@ final class Inventory {
         if (problem != null) return problem;
         int current = read(row, memory);
         if (current < 0) return "Could not read " + row.label;
-        int next = row.addr == SKY_SOARING_LEARNED
-                ? (direction > 0 ? SKY_SOARING_TOKEN : 0)
+        int[] toggle = row.field.toggle;
+        int next = toggle != null
+                ? (direction > 0 ? toggle[1] : toggle[0])
                 : Math.max(0, Math.min(row.max, current + direction * Math.max(1, row.step)));
         return set(row, memory, next);
     }
@@ -705,70 +759,43 @@ final class Inventory {
         String problem = gameplayProblem(memory);
         if (problem != null) return problem;
         if (row.kind == Kind.ACTION) return runAction(row.label, memory);
-        if (row.kind == Kind.FLAG) {
-            int raw = memory.readByte(row.addr);
-            if (raw < 0) return "Could not read " + row.label;
-            int next = raw ^ row.mask;
-            if (row.addr == SWORD_SLOT_FLAGS && (next & row.mask) != 0) {
-                next |= 0x80; // Keep two-slot flags initialized so menu sync won't clear heavy bit.
+        if (row.kind == Kind.FLAG || row.kind == Kind.SONG) {
+            SaveFields.Edit e = SaveFields.edit(row.field, memory, null, null, false);
+            String failed = editProblem(row, e, memory);
+            if (failed != null) return failed;
+            String done = row.label + ": " + (e.value != 0 ? "ON" : "OFF");
+            if (row.kind == Kind.SONG) {
+                done += String.format(Locale.ROOT, " ($7EF34C=%d)", memory.readByte(row.addr));
             }
-            if (!memory.writeByte(row.addr, next)) return "Write failed: " + row.label;
-            if (!memory.syncSram()) return row.label + " written to WRAM; SRAM sync failed";
-            return row.label + ": " + ((next & row.mask) != 0 ? "ON" : "OFF");
-        }
-        if (row.kind == Kind.SONG) {
-            int raw = memory.readByte(row.addr);
-            if (raw < 0) return "Could not read " + row.label;
-            int next = raw >= row.mask ? row.mask - 1 : row.mask;
-            if (!memory.writeByte(row.addr, next)) return "Write failed: " + row.label;
-            if (!memory.syncSram()) return row.label + " written to WRAM; SRAM sync failed";
-            return row.label + ": " + (next >= row.mask ? "ON" : "OFF")
-                    + String.format(Locale.ROOT, " ($7EF34C=%d)", next);
+            return done;
         }
         int current = read(row, memory);
         if (current < 0) return "Could not read " + row.label;
         if (row.kind == Kind.BITS) {
             int next = current ^ (1 << (bit & 7));
-            if (!memory.writeByte(row.addr, next)) return "Write failed: " + row.label;
-            if (!memory.syncSram()) return row.label + " written to WRAM; SRAM sync failed";
+            SaveFields.Edit e = SaveFields.edit(row.field, memory, next, null, false);
+            String failed = editProblem(row, e, memory);
+            if (failed != null) return failed;
             return String.format(Locale.ROOT, "%s bit %d %s ($%02X)", row.label, bit & 7,
                     (next & (1 << (bit & 7))) != 0 ? "set" : "cleared", next);
         }
-        if (row.addr == SKY_SOARING_LEARNED) {
-            return set(row, memory, current == SKY_SOARING_TOKEN ? 0 : SKY_SOARING_TOKEN);
-        }
-        return set(row, memory, current == 0 ? row.max : 0);
+        SaveFields.Edit e = SaveFields.edit(row.field, memory, null, null, true);
+        String failed = editProblem(row, e, memory);
+        return failed != null ? failed : row.label + ": " + valueText(row, e.value);
     }
 
     private static String set(Row row, Memory memory, int value) {
-        boolean ok = row.kind == Kind.WORD ? memory.writeWord(row.addr, value) : memory.writeByte(row.addr, value);
-        if (!ok) return "Write failed: " + row.label;
-        // Companion bytes so newly granted items & HUD display immediately and survive save.
-        if (row.addr == RUPEES) ok = memory.writeWord(RUPEES_DISPLAY, value);
-        if (value > 0 && row.addr == SWITCH_HOOK_OWNED) ok = raise(memory, HOOKSHOT, 1);
-        if (value > 0 && row.addr == GOLDSTAR_OWNED) {
-            ok = raise(memory, HOOKSHOT, 1) && memory.writeByte(GOLDSTAR_VERSION, GOLDSTAR_VERSION_OK);
-        }
-        if (value > 0 && row.addr == PORTAL_ROD_OWNED) ok = raise(memory, CUSTOM_RODS, 2);
-        if (value > 0 && row.addr == BOMBCHU_AMMO) ok = raise(memory, BOMBCHU_OWNED, 1);
-        if (value > 0 && row.addr == BOOTS) ok = orBits(memory, ABILITY, 0x04);
-        if (value > 0 && row.addr == FLIPPERS) ok = orBits(memory, ABILITY, 0x02);
-        if (row.addr == ACTIVE_FORM && value >= 0 && value < FORM_GFX_BANKS.length) {
-            ok = memory.writeByte(LINK_GRAPHICS, FORM_GFX_BANKS[value]);
-        }
-        if (!ok) return row.label + " set, but its companion byte did not write";
+        SaveFields.Edit e = SaveFields.edit(row.field, memory, value, null, false);
+        String problem = editProblem(row, e, memory);
+        return problem != null ? problem : row.label + ": " + valueText(row, e.value);
+    }
+
+    /** Syncs SRAM after a written edit; null when the edit, its companion writes and the sync all succeeded. */
+    private static String editProblem(Row row, SaveFields.Edit e, Memory memory) {
+        if (!e.written) return "Write failed: " + row.label;
+        if (!e.companionsWritten) return row.label + " set, but its companion byte did not write";
         if (!memory.syncSram()) return row.label + " written to WRAM; SRAM sync failed";
-        return row.label + ": " + valueText(row, value);
-    }
-
-    private static boolean raise(Memory memory, int addr, int floor) {
-        int cur = memory.readByte(addr);
-        return cur >= 0 && (cur >= floor || memory.writeByte(addr, floor));
-    }
-
-    private static boolean orBits(Memory memory, int addr, int bits) {
-        int cur = memory.readByte(addr);
-        return cur >= 0 && memory.writeByte(addr, cur | bits);
+        return null;
     }
 
     /**

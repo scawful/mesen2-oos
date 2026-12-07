@@ -993,7 +993,8 @@ class OracleUi internal constructor(
         val slot = activeSaveSlot
         ask(
             "Warp to ${crispCheckpointTitle(cp)}?",
-            "Sets slot $slot progress to beat ${cp.beat}.",
+            if (slot > 0) "Sets slot $slot progress to beat ${cp.beat}."
+            else "No save file is loaded (\$701FFE names no slot); the checkpoint will refuse.",
             "Warp",
         ) {
             work("Checking state…", {
@@ -1518,6 +1519,17 @@ class OracleUi internal constructor(
                     if (path != null && build.isNotEmpty()) {
                         SaveStateSlots.writeBuild(File(path), build)
                     }
+                    if (path != null) {
+                        // .label sidecar, same file desktop reads (SaveStateLabelStore).
+                        val area = hostMemory.readByte(Progression.AREA)
+                        val areaName = host.checkpointData().areaWarps
+                            .firstOrNull { it.target == area }?.label?.substringAfter(" · ", "") ?: ""
+                        val roomLo = hostMemory.readByte(Progression.ROOM)
+                        val roomHi = hostMemory.readByte(Progression.ROOM + 1)
+                        val room = if (roomLo < 0 || roomHi < 0) -1 else roomLo or (roomHi shl 8)
+                        SaveStateSlots.writeLabel(File(path), SaveStateSlots.locationLabel(
+                            hostMemory.readByte(Progression.INDOORS), room, area, areaName))
+                    }
                     loaded = loadStatesSnapshot()
                     null
                 }
@@ -1678,16 +1690,9 @@ class OracleUi internal constructor(
             } else {
                 val cur = hostMemory.readByte(addr).coerceAtLeast(0)
                 val next = (cur + 1) % (maxVal + 1)
-                val ok = hostMemory.writeByte(addr, next)
+                // Shared save_fields.json companion writes (boots -> run, flippers -> swim) + SRAM sync.
+                val ok = Inventory.writeField(addr, next, hostMemory)
                 if (ok) {
-                    if (addr == Inventory.BOOTS && next > 0) {
-                        val ab = hostMemory.readByte(Inventory.ABILITY)
-                        if (ab >= 0) hostMemory.writeByte(Inventory.ABILITY, ab or 0x04)
-                    } else if (addr == Inventory.FLIPPERS && next > 0) {
-                        val ab = hostMemory.readByte(Inventory.ABILITY)
-                        if (ab >= 0) hostMemory.writeByte(Inventory.ABILITY, ab or 0x02)
-                    }
-                    hostMemory.syncSram()
                     val vLabel = if (names != null && next < names.size) names[next]
                     else if (maxVal == 1) (if (next > 0) "ON" else "OFF")
                     else "Lv $next"
@@ -2771,7 +2776,7 @@ class OracleUi internal constructor(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Txt(menuTitle, 18.sp, Pal.TEXT, bold = true)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Badge("Slot $activeSaveSlot", Pal.PANEL2, Pal.ICE)
+                        Badge(if (activeSaveSlot > 0) "Slot $activeSaveSlot" else "No slot", Pal.PANEL2, Pal.ICE)
                         if (fastOn) Badge("FF ${host.turboSpeedLabel()}", Pal.ACCENT, Pal.INK)
                         val activeCheats = host.testingTools().activeCheatCount()
                         if (activeCheats > 0) Badge("$activeCheats Cheats", Pal.PANEL2, Pal.STONE)

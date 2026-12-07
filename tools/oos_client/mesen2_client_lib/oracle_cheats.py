@@ -28,6 +28,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import oracle_data
+
 MODULE = 0x7E0010
 SUBMODULE = 0x7E0011
 INDOORS = 0x7E001B
@@ -82,10 +84,20 @@ def hexint(value: Any) -> int:
 
 
 def load_json(name: str, root: Path | None = None) -> dict:
-    path = (root or oracle_root()) / "Data" / "debug" / name
-    if not path.is_file():
-        raise FileNotFoundError(f"{path} not found (set OOS_ROOT to the oracle-of-secrets checkout)")
-    return json.loads(path.read_text())
+    """Load a shared Data/debug file and check its schema (oracle_data.SCHEMAS).
+
+    With root, read <root>/Data/debug; otherwise use the shared data-directory rule
+    (OOS_DEBUG_DATA, OOS_ROOT, ORACLE_OF_SECRETS_ROOT, MESEN2_PROJECT_ROOT, ~/src/hobby/oracle-of-secrets).
+    """
+    directory = root / "Data" / "debug" if root else None
+    if directory is not None and not (directory / name).is_file():
+        raise FileNotFoundError(f"{directory / name} not found (set OOS_DEBUG_DATA or OOS_ROOT)")
+    try:
+        return oracle_data.load(name, directory)
+    except oracle_data.OracleDataError as exc:
+        if "not found" in str(exc):
+            raise FileNotFoundError(str(exc)) from exc
+        raise
 
 
 # ---------------------------------------------------------------- data lookups
@@ -118,13 +130,8 @@ def resolve_checkpoint(data: dict, cp_id: str) -> dict:
 
 
 def apply_write(current: int, write: dict) -> int:
-    if "value" in write:
-        return hexint(write["value"]) & 0xFF
-    if "set_bits" in write:
-        return (current | hexint(write["set_bits"])) & 0xFF
-    if "clear_bits" in write:
-        return current & ~hexint(write["clear_bits"]) & 0xFF
-    raise ValueError(f"write for {write.get('addr')} has no value/set_bits/clear_bits")
+    """One write, one op (value | set_bits | clear_bits); anything else is refused (shared §3.4)."""
+    return oracle_data.apply_write(current, write)
 
 
 def find_entrance(warps: dict, query: str) -> dict:
@@ -471,18 +478,22 @@ class OracleCheats:
     # -- save data
     def active_slot(self) -> int:
         raw = self.b.read_block(SRAM_ACTIVE_SLOT, 2, memtype="sram")
-        value = raw[0] | (raw[1] << 8) if len(raw) == 2 else 0
-        return value // 2 if value in (2, 4, 6) else 1
+        if len(raw) != 2:
+            raise CheatsError("cannot read $701FFE; SRAM not written")
+        value = raw[0] | (raw[1] << 8)
+        slot = oracle_data.active_slot(value)
+        if slot is None:
+            raise CheatsError(f"$701FFE = 0x{value:04X} is not a save slot (expected 2/4/6); SRAM not written")
+        return slot
 
     def sync_sram(self) -> int:
         block = bytearray(self.b.read_block(SAVE_START, SAVE_SIZE))
         if len(block) != SAVE_SIZE:
             raise CheatsError(f"read {len(block)} bytes of $7EF000, expected {SAVE_SIZE}")
-        total = sum(block[i] | (block[i + 1] << 8) for i in range(0, 0x4FE, 2)) & 0xFFFF
-        inverse = (0x5A5A - total) & 0xFFFF
+        slot = self.active_slot()  # refuse before touching anything
+        inverse = oracle_data.checksum_fixup(block)
         block[0x4FE] = inverse & 0xFF
         block[0x4FF] = inverse >> 8
-        slot = self.active_slot()
         base = (slot - 1) * SAVE_SIZE
         for addr, value in ((SAVE_START + 0x4FE, block[0x4FE]), (SAVE_START + 0x4FF, block[0x4FF])):
             self.w(addr, value)

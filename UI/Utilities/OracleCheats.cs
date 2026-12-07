@@ -273,8 +273,7 @@ namespace Mesen.Utilities
 				return;
 			}
 			if(field.Mask != 0) {
-				int raw = OraclePanelBridge.ReadByte(field.Address);
-				OraclePanelBridge.WriteByte(field.Address, value != 0 ? raw | field.Mask : raw & ~field.Mask);
+				OraclePanelBridge.WriteFlagBit(field.Address, field.Mask, value != 0);
 				return;
 			}
 			if(field.IsToggle) {
@@ -282,9 +281,11 @@ namespace Mesen.Utilities
 				if(value != 0 && field.AbilityBits != 0) {
 					OraclePanelBridge.WriteByte(0x7EF379, OraclePanelBridge.ReadByte(0x7EF379) | field.AbilityBits);
 				}
+				OraclePanelBridge.RunSharedCompanions(field.Address, value != 0 ? field.OnValue : 0);
 				return;
 			}
 			OraclePanelBridge.WriteByte(field.Address, value);
+			OraclePanelBridge.RunSharedCompanions(field.Address, value);
 		}
 	}
 
@@ -390,6 +391,11 @@ namespace Mesen.Utilities
 		public static string? DataFolder
 		{
 			get {
+				// Shared data-directory rule first (docs/oracle_shared_conventions.md §3.2), then the agent project root.
+				string? shared = OracleSharedData.DebugDataDir();
+				if(shared != null) {
+					return shared;
+				}
 				string? root = AgentLauncher.ResolveProjectRoot();
 				return root == null ? null : Path.Combine(root, "Data", "debug");
 			}
@@ -416,6 +422,8 @@ namespace Mesen.Utilities
 			try {
 				using JsonDocument warps = JsonDocument.Parse(File.ReadAllText(warpsPath));
 				using JsonDocument checkpoints = JsonDocument.Parse(File.ReadAllText(checkpointsPath));
+				OracleSharedData.CheckSchema(warps.RootElement, "warps.json", warpsPath);
+				OracleSharedData.CheckSchema(checkpoints.RootElement, "checkpoints.json", checkpointsPath);
 				_data = new OracleCheatData() {
 					Entrances = warps.RootElement.GetProperty("entrances").EnumerateArray().Select(e => new OracleCheatEntrance() {
 						Id = Hex(e, "id") ?? 0,
@@ -456,12 +464,13 @@ namespace Mesen.Utilities
 				List<OracleCheckpointWrite> writes = new();
 				if(c.TryGetProperty("writes", out JsonElement ws)) {
 					foreach(JsonElement w in ws.EnumerateArray()) {
-						string op = w.TryGetProperty("set_bits", out _) ? "set_bits" : w.TryGetProperty("clear_bits", out _) ? "clear_bits" : "value";
+						// Exactly one op per write; anything else fails the load instead of writing 0.
+						OracleWrite parsed = OracleSharedData.ParseWrite(w);
 						writes.Add(new OracleCheckpointWrite() {
-							Address = (uint)(Hex(w, "addr") ?? 0),
-							Op = op,
-							Value = Hex(w, op) ?? 0,
-							Name = Str(w, "name")
+							Address = parsed.Address,
+							Op = parsed.Op,
+							Value = parsed.Operand,
+							Name = parsed.Name
 						});
 					}
 				}
@@ -548,6 +557,9 @@ namespace Mesen.Utilities
 					}
 					checkpointArea = requestedArea;
 				}
+				if(GetActiveSaveSlot() == null) {
+					return OracleActionResult.Fail("$701FFE does not name a save slot (expected 2/4/6). Load a save file first; nothing was written.");
+				}
 				Dictionary<uint, int> expected = new();
 				int? slot = null;
 				WithPause(() => {
@@ -614,11 +626,12 @@ namespace Mesen.Utilities
 			});
 		}
 
-		public static int GetActiveSaveSlot()
+		/// <summary>Active save slot 1..3 from $701FFE, or null when it holds anything but 2/4/6.</summary>
+		public static int? GetActiveSaveSlot()
 		{
 			int raw = OraclePanelBridge.ReadMemoryByte(MemoryType.SnesSaveRam, 0x1FFE)
 				| (OraclePanelBridge.ReadMemoryByte(MemoryType.SnesSaveRam, 0x1FFF) << 8);
-			return raw == 2 || raw == 4 || raw == 6 ? raw / 2 : 1;
+			return OracleSharedData.ActiveSlot(raw);
 		}
 
 		private static OracleCheatEntrance PrimeEntrance(OracleCheatData data, OracleCheatArea area)
