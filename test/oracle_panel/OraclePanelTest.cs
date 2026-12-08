@@ -65,6 +65,10 @@ namespace Mesen.Interop
 			if(address >= 0x7E0000 && address <= 0x7FFFFF) {
 				return Wram[address - 0x7E0000];
 			}
+			if(address >= 0x700000 && address < 0x700000 + Sram.Length) {
+				//Bank $70 maps cartridge SRAM, as on the real bus ($701FFE = active slot word)
+				return Sram[address - 0x700000];
+			}
 			return 0;
 		}
 
@@ -80,6 +84,8 @@ namespace Mesen.Interop
 			}
 			if(address >= 0x7E0000 && address <= 0x7FFFFF) {
 				Wram[address - 0x7E0000] = value;
+			} else if(address >= 0x700000 && address < 0x700000 + Sram.Length) {
+				Sram[address - 0x700000] = value;
 			}
 		}
 
@@ -261,7 +267,14 @@ internal static class OraclePanelTest
 		Check(WordSum(DebugApi.Sram, 0x0F00) == 0x5A5A, "SRAM mirror checksum mismatch");
 
 		// 5. Verify fierce_deity_showcase preset
+		// $701FFE must name a slot (2/4/6); with none set, SRAM sync is refused, never guessed
+		// (docs/oracle_shared_conventions.md, active slot rule).
 		DebugApi.Clear();
+		OraclePanelApplyResult? noSlotRes = OraclePanelBridge.ApplySaveDataChanges(
+			Array.Empty<OraclePanelValueUpdate>(), Array.Empty<OraclePanelValueUpdate>(), true, "fierce_deity_showcase");
+		Check(noSlotRes != null && !noSlotRes.Synced && WordSum(DebugApi.Sram, 0x0000) == 0, "SRAM sync without an active slot was not refused");
+		DebugApi.Clear();
+		DebugApi.SetMemoryValue(MemoryType.SnesSaveRam, 0x1FFE, 2); // Slot 1
 		OraclePanelApplyResult? fdRes = OraclePanelBridge.ApplySaveDataChanges(
 			Array.Empty<OraclePanelValueUpdate>(), Array.Empty<OraclePanelValueUpdate>(), true, "fierce_deity_showcase");
 		Check(fdRes != null && fdRes.Synced, "fierce_deity_showcase sync failed");
