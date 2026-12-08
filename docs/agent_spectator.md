@@ -3,8 +3,8 @@
 Watch an AI agent's Oracle of Secrets run live from the desktop app while the agent drives
 its own (usually `--headless`) Mesen process over the socket API.
 
-Open it from **Oracle > Spectate Agent Session...**, or from the Oracle tools pane
-(**Capture > Watch an agent session...**). Click **Watch** on a session; the window shows the agent's
+Open it from **Oracle > Spectate Agent Session...**, or from the Oracle Tools window
+(Cmd/Ctrl+Shift+O, **Capture > Watch an agent session…**). Click **Watch** on a session; the window shows the agent's
 screen, the overlay, and the agent's recent socket commands.
 
 ## What it shows
