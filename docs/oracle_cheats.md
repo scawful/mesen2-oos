@@ -9,7 +9,7 @@ checkpoint rules, citations and limits).
 
 | Surface | Code |
 |---------|------|
-| Oracle tools pane (Cmd/Ctrl+Shift+O): Warp search, Checkpoints, Items, Flags | `UI/Views/OracleToolsPaneView.axaml(.cs)`, `UI/ViewModels/OracleCheatsViewModel.cs` |
+| Oracle Tools window (Cmd/Ctrl+Shift+O, or Oracle > Oracle Tools...): Travel (warp search, checkpoints), Items, Progress (flags) | `UI/Windows/OracleToolsWindow.axaml(.cs)`, `UI/ViewModels/OracleCheatsViewModel.cs` |
 | Warp, checkpoint, item/flag logic (in process) | `UI/Utilities/OracleCheats.cs` |
 | `Entrance $` box and macro `warp` step | `OracleDebugActions.WarpToEntrance` -> `OracleCheats.WarpToEntrance` |
 | Client commands `checkpoint`, `warp-entrance`, `warp-area` | `tools/oracle_cheats/oracle_cheats.py`, installed as `tools/oos_client/mesen2_client_lib/oracle_cheats.py` |

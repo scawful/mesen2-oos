@@ -16,6 +16,7 @@ namespace Mesen.ViewModels
 {
 	public enum OracleToolPage
 	{
+		Overview,
 		Travel,
 		Items,
 		Progress,
@@ -30,12 +31,39 @@ namespace Mesen.ViewModels
 		public string Label { get; init; } = string.Empty;
 		public string Shortcut { get; init; } = string.Empty;
 		public bool IsPrimary { get; init; }
+		public bool HasShortcut => !string.IsNullOrWhiteSpace(Shortcut);
 		public string DisplayLabel {
 			get {
 				string baseLabel = IsPrimary ? "★ " + Label : Label;
 				return string.IsNullOrWhiteSpace(Shortcut) ? baseLabel : $"{baseLabel} ({Shortcut})";
 			}
 		}
+	}
+
+	public class OracleHeartViewModel
+	{
+		public const double HeartWidth = 14;
+		public double FillWidth { get; init; }
+	}
+
+	public class OraclePipViewModel
+	{
+		public string Label { get; init; } = string.Empty;
+		public string Tooltip { get; init; } = string.Empty;
+		public string Kind { get; init; } = "crystal";
+		public bool IsLit { get; init; }
+		public bool IsGreen => Kind == "pendant-green";
+		public bool IsBlue => Kind == "pendant-blue";
+		public bool IsRed => Kind == "pendant-red";
+	}
+
+	public class OracleLogEntryViewModel
+	{
+		public string Time { get; init; } = string.Empty;
+		public string Source { get; init; } = string.Empty;
+		public string Message { get; init; } = string.Empty;
+		public bool Success { get; init; }
+		public string Badge => Success ? "OK" : "ERR";
 	}
 
 	public class OracleWarpTargetViewModel
@@ -60,12 +88,13 @@ namespace Mesen.ViewModels
 	}
 
 	/// <summary>
-	/// Shared model for the Oracle status strip (top) and tools pane (right).
+	/// Shared model for the Oracle status strip (top of the game window) and the
+	/// standalone Oracle Tools window. Owned by MainWindowViewModel so form fields,
+	/// selections, and the session log survive closing the window.
 	/// All actions run in-process through <see cref="OracleDebugActions"/>.
 	/// </summary>
 	public class OracleDebugPanelViewModel : ViewModelBase
 	{
-		public const double ToolsPaneWidth = 300;
 		private const int MaxSessionEntries = 200;
 
 		private OracleDebugPanelVisibility _visibilityMode;
@@ -76,7 +105,31 @@ namespace Mesen.ViewModels
 		private bool _commandInFlight;
 		private bool _canFallToRoom;
 		private bool _hasMacroError;
-		private OracleToolPage _selectedToolPage = OracleToolPage.Travel;
+		private OracleToolPage _selectedToolPage = OracleToolPage.Overview;
+		private bool _isToolsWindowOpen;
+		private int _lastHeartsKey = -1;
+		private int _lastCrystals = -1;
+		private int _lastPendants = -1;
+		private bool _hasRuntime;
+		private bool _isRunning;
+		private bool _isPaused;
+		private string _emulationState = "Stopped";
+		private string _frameNumberText = "—";
+		private string _areaName = "No game running";
+		private string _areaDetail = "Load the Oracle ROM to see live state.";
+		private string _roomName = "—";
+		private string _roomDetail = "";
+		private string _modeName = "—";
+		private string _modeDetail = "";
+		private string _linkForm = "—";
+		private string _linkPosition = "—";
+		private string _heartsText = "—";
+		private int _magic;
+		private string _magicText = "—";
+		private string _rupeesText = "—";
+		private string _gameStateText = "—";
+		private string _crystalCountText = "0 / 7";
+		private string _pendantCountText = "0 / 3";
 		private readonly List<string> _sessionEntries = new();
 		private readonly Dictionary<string, List<MacroStep>> _macroStepsById = new(StringComparer.OrdinalIgnoreCase);
 
@@ -119,9 +172,15 @@ namespace Mesen.ViewModels
 		public OracleDebugPanelViewModel()
 		{
 			_visibilityMode = ConfigManager.Config.Oracle.DebugPanelVisibility;
-			if(!Enum.IsDefined(_visibilityMode)) {
+			//Expanded used to dock a tools pane beside the game; tools now live in their own window.
+			if(!Enum.IsDefined(_visibilityMode) || _visibilityMode == OracleDebugPanelVisibility.Expanded) {
 				_visibilityMode = OracleDebugPanelVisibility.Collapsed;
 			}
+			Hearts = new ObservableCollection<OracleHeartViewModel>();
+			Crystals = new ObservableCollection<OraclePipViewModel>();
+			Pendants = new ObservableCollection<OraclePipViewModel>();
+			LogEntries = new ObservableCollection<OracleLogEntryViewModel>();
+			RebuildPips(0, 0);
 
 			WarpTargets = new ObservableCollection<OracleWarpTargetViewModel>(
 				OracleDebugActions.WarpTargets.Select(t => new OracleWarpTargetViewModel() { Target = t })
@@ -157,8 +216,6 @@ namespace Mesen.ViewModels
 				this.RaisePropertyChanged(nameof(IsStripVisible));
 				this.RaisePropertyChanged(nameof(IsHidden));
 				this.RaisePropertyChanged(nameof(IsCollapsed));
-				this.RaisePropertyChanged(nameof(IsExpanded));
-				this.RaisePropertyChanged(nameof(ToolsButtonText));
 				ConfigManager.Config.Oracle.DebugPanelVisibility = value;
 				VisibilityModeChanged?.Invoke(this, EventArgs.Empty);
 			}
@@ -171,9 +228,31 @@ namespace Mesen.ViewModels
 
 		public bool IsHidden => VisibilityMode == OracleDebugPanelVisibility.Hidden;
 		public bool IsCollapsed => VisibilityMode == OracleDebugPanelVisibility.Collapsed;
-		public bool IsExpanded => VisibilityMode == OracleDebugPanelVisibility.Expanded;
 		public bool IsStripVisible => !IsHidden;
-		public string ToolsButtonText => IsExpanded ? "Close tools" : "Tools";
+		public string ToolsButtonText => IsToolsWindowOpen ? "Close tools" : "Tools";
+		public string ToggleShortcutText => OperatingSystem.IsMacOS() ? "⌘⇧O" : "Ctrl+Shift+O";
+
+		/// <summary>True while the Oracle Tools window is open. Set by the window itself.</summary>
+		public bool IsToolsWindowOpen {
+			get => _isToolsWindowOpen;
+			set {
+				if(_isToolsWindowOpen == value) {
+					return;
+				}
+				this.RaiseAndSetIfChanged(ref _isToolsWindowOpen, value);
+				this.RaisePropertyChanged(nameof(ToolsButtonText));
+				UpdateCheatGates();
+				if(value) {
+					RequestRefresh(true);
+				}
+			}
+		}
+
+		/// <summary>Index into <see cref="OracleToolPage"/> for the window's nav rail.</summary>
+		public int SelectedToolPageIndex {
+			get => (int)SelectedToolPage;
+			set => SelectedToolPage = (OracleToolPage)value;
+		}
 
 		public OracleToolPage SelectedToolPage {
 			get => _selectedToolPage;
@@ -182,18 +261,26 @@ namespace Mesen.ViewModels
 					return;
 				}
 				this.RaiseAndSetIfChanged(ref _selectedToolPage, value);
+				this.RaisePropertyChanged(nameof(SelectedToolPageIndex));
+				this.RaisePropertyChanged(nameof(IsOverviewPage));
 				this.RaisePropertyChanged(nameof(IsTravelPage));
 				this.RaisePropertyChanged(nameof(IsItemsPage));
 				this.RaisePropertyChanged(nameof(IsProgressPage));
 				this.RaisePropertyChanged(nameof(IsCapturePage));
 				this.RaisePropertyChanged(nameof(IsMacrosPage));
 				this.RaisePropertyChanged(nameof(IsLogPage));
-				// These gates also refresh the values when a page becomes visible.
-				Cheats.IsItemsOpen = IsItemsPage;
-				Cheats.IsFlagsOpen = IsProgressPage;
+				UpdateCheatGates();
 			}
 		}
 
+		private void UpdateCheatGates()
+		{
+			// These gates also refresh the values when a page becomes visible.
+			Cheats.IsItemsOpen = IsToolsWindowOpen && IsItemsPage;
+			Cheats.IsFlagsOpen = IsToolsWindowOpen && IsProgressPage;
+		}
+
+		public bool IsOverviewPage => SelectedToolPage == OracleToolPage.Overview;
 		public bool IsTravelPage => SelectedToolPage == OracleToolPage.Travel;
 		public bool IsItemsPage => SelectedToolPage == OracleToolPage.Items;
 		public bool IsProgressPage => SelectedToolPage == OracleToolPage.Progress;
@@ -225,6 +312,32 @@ namespace Mesen.ViewModels
 		public string BuildFlagsDetail { get => _buildFlagsDetail; private set => this.RaiseAndSetIfChanged(ref _buildFlagsDetail, value); }
 		public string PauseButtonText { get => _pauseButtonText; private set => this.RaiseAndSetIfChanged(ref _pauseButtonText, value); }
 
+		// Tools window: overview dashboard
+		public ObservableCollection<OracleHeartViewModel> Hearts { get; }
+		public ObservableCollection<OraclePipViewModel> Crystals { get; }
+		public ObservableCollection<OraclePipViewModel> Pendants { get; }
+		public bool HasRuntime { get => _hasRuntime; private set { this.RaiseAndSetIfChanged(ref _hasRuntime, value); this.RaisePropertyChanged(nameof(HasNoRuntime)); } }
+		public bool HasNoRuntime => !HasRuntime;
+		public bool IsRunning { get => _isRunning; private set => this.RaiseAndSetIfChanged(ref _isRunning, value); }
+		public bool IsPaused { get => _isPaused; private set => this.RaiseAndSetIfChanged(ref _isPaused, value); }
+		public string EmulationState { get => _emulationState; private set => this.RaiseAndSetIfChanged(ref _emulationState, value); }
+		public string FrameNumberText { get => _frameNumberText; private set => this.RaiseAndSetIfChanged(ref _frameNumberText, value); }
+		public string AreaName { get => _areaName; private set => this.RaiseAndSetIfChanged(ref _areaName, value); }
+		public string AreaDetail { get => _areaDetail; private set => this.RaiseAndSetIfChanged(ref _areaDetail, value); }
+		public string RoomName { get => _roomName; private set => this.RaiseAndSetIfChanged(ref _roomName, value); }
+		public string RoomDetail { get => _roomDetail; private set => this.RaiseAndSetIfChanged(ref _roomDetail, value); }
+		public string ModeName { get => _modeName; private set => this.RaiseAndSetIfChanged(ref _modeName, value); }
+		public string ModeDetail { get => _modeDetail; private set => this.RaiseAndSetIfChanged(ref _modeDetail, value); }
+		public string LinkForm { get => _linkForm; private set => this.RaiseAndSetIfChanged(ref _linkForm, value); }
+		public string LinkPosition { get => _linkPosition; private set => this.RaiseAndSetIfChanged(ref _linkPosition, value); }
+		public string HeartsText { get => _heartsText; private set => this.RaiseAndSetIfChanged(ref _heartsText, value); }
+		public int Magic { get => _magic; private set => this.RaiseAndSetIfChanged(ref _magic, value); }
+		public string MagicText { get => _magicText; private set => this.RaiseAndSetIfChanged(ref _magicText, value); }
+		public string RupeesText { get => _rupeesText; private set => this.RaiseAndSetIfChanged(ref _rupeesText, value); }
+		public string GameStateText { get => _gameStateText; private set => this.RaiseAndSetIfChanged(ref _gameStateText, value); }
+		public string CrystalCountText { get => _crystalCountText; private set => this.RaiseAndSetIfChanged(ref _crystalCountText, value); }
+		public string PendantCountText { get => _pendantCountText; private set => this.RaiseAndSetIfChanged(ref _pendantCountText, value); }
+
 		// Tools pane: warp
 		public ObservableCollection<OracleWarpTargetViewModel> WarpTargets { get; }
 		public OracleWarpTargetViewModel? SelectedWarpTarget { get => _selectedWarpTarget; set => this.RaiseAndSetIfChanged(ref _selectedWarpTarget, value); }
@@ -254,6 +367,9 @@ namespace Mesen.ViewModels
 		// Tools pane: macros + log
 		public ObservableCollection<OracleMacroButtonViewModel> MacroButtons { get; }
 		public bool HasMacros => MacroButtons.Count > 0;
+		public bool HasNoMacros => MacroButtons.Count == 0;
+		public ObservableCollection<OracleLogEntryViewModel> LogEntries { get; }
+		public bool HasLogEntries => LogEntries.Count > 0;
 		public string MacroStatus { get => _macroStatus; private set => this.RaiseAndSetIfChanged(ref _macroStatus, value); }
 		public bool HasMacroError { get => _hasMacroError; private set => this.RaiseAndSetIfChanged(ref _hasMacroError, value); }
 		public string SessionLog { get => _sessionLog; private set => this.RaiseAndSetIfChanged(ref _sessionLog, value); }
@@ -358,12 +474,6 @@ namespace Mesen.ViewModels
 			}
 		}
 
-		public void ToggleCollapsedExpanded()
-		{
-			VisibilityMode = IsExpanded ? OracleDebugPanelVisibility.Collapsed : OracleDebugPanelVisibility.Expanded;
-			RequestRefresh(true);
-		}
-
 		public void RequestRefresh(bool force = false)
 		{
 			if(!Dispatcher.UIThread.CheckAccess()) {
@@ -371,8 +481,9 @@ namespace Mesen.ViewModels
 				return;
 			}
 
-			// A hidden strip stays idle; visible refreshes run off the UI thread without attaching the debugger.
-			if(IsHidden) {
+			// With the strip hidden and the tools window closed nothing shows state, so stay idle.
+			// Visible refreshes run off the UI thread without attaching the debugger.
+			if(!IsRefreshWanted) {
 				return;
 			}
 			if(_refreshInFlight) {
@@ -484,6 +595,8 @@ namespace Mesen.ViewModels
 		public void ClearSessionLog()
 		{
 			_sessionEntries.Clear();
+			LogEntries.Clear();
+			this.RaisePropertyChanged(nameof(HasLogEntries));
 			SessionLog = string.Empty;
 		}
 
@@ -519,6 +632,7 @@ namespace Mesen.ViewModels
 				AppendLog("macro", false, MacroStatus);
 			}
 			this.RaisePropertyChanged(nameof(HasMacros));
+			this.RaisePropertyChanged(nameof(HasNoMacros));
 			return Task.CompletedTask;
 		}
 
@@ -556,14 +670,14 @@ namespace Mesen.ViewModels
 			try {
 				do {
 					_pendingForcedRefresh = false;
-					if(IsHidden) {
+					if(!IsRefreshWanted) {
 						break;
 					}
 
 					string? cachedFlagsPath = _wasRunning ? _buildFlagsRomPath : null;
 					PanelRefreshSnapshot snapshot = await Task.Run(() => ReadRefreshSnapshot(cachedFlagsPath));
 					ApplyRefreshSnapshot(snapshot);
-				} while(_pendingForcedRefresh && !IsHidden);
+				} while(_pendingForcedRefresh && IsRefreshWanted);
 			} catch(Exception ex) {
 				LocationText = "Refresh failed";
 				StatusLine = ex.Message;
@@ -571,6 +685,8 @@ namespace Mesen.ViewModels
 				_refreshInFlight = false;
 			}
 		}
+
+		private bool IsRefreshWanted => !IsHidden || IsToolsWindowOpen;
 
 		private static PanelRefreshSnapshot ReadRefreshSnapshot(string? cachedFlagsPath)
 		{
@@ -588,14 +704,14 @@ namespace Mesen.ViewModels
 			}
 
 			if(!isRunning) {
-				return new PanelRefreshSnapshot(false, romPath, romName, updateBuildFlags, buildFlagsText, buildFlagsDetail, false, "", null);
+				return new PanelRefreshSnapshot(false, romPath, romName, updateBuildFlags, buildFlagsText, buildFlagsDetail, false, "", 0, null);
 			}
 
 			bool isPaused = EmuApi.IsPaused();
 			TimingInfo timing = EmuApi.GetTimingInfo(rom.ConsoleType.GetMainCpuType());
 			string frameText = $"F {timing.FrameCount:N0}{(isPaused ? " ‖" : "")}";
 			OraclePanelRuntimeSummary? summary = OraclePanelBridge.ReadRuntimeSummary();
-			return new PanelRefreshSnapshot(true, romPath, romName, updateBuildFlags, buildFlagsText, buildFlagsDetail, isPaused, frameText, summary);
+			return new PanelRefreshSnapshot(true, romPath, romName, updateBuildFlags, buildFlagsText, buildFlagsDetail, isPaused, frameText, timing.FrameCount, summary);
 		}
 
 		private void ApplyRefreshSnapshot(PanelRefreshSnapshot snapshot)
@@ -608,6 +724,7 @@ namespace Mesen.ViewModels
 				BuildFlagsDetail = snapshot.BuildFlagsDetail;
 			}
 
+			UpdateDashboard(snapshot);
 			if(!snapshot.IsRunning) {
 				_buildFlagsRomPath = null;
 				LocationText = "No game";
@@ -641,9 +758,101 @@ namespace Mesen.ViewModels
 			StatsText = $"HP {s.Health}/{s.MaxHealth} · MP {s.Magic} · Rupees {s.Rupees}";
 			StoryText = $"GS {s.GameState} · Crys ${s.Crystals:X2} · Pend ${s.Pendants:X2}";
 			CanFallToRoom = s.Indoors;
-			if(IsExpanded) {
+			if(IsToolsWindowOpen) {
 				Cheats.RefreshValues();
 			}
+		}
+
+		/// <summary>Structured state for the Overview dashboard (hearts, pips, cards).</summary>
+		private void UpdateDashboard(PanelRefreshSnapshot snapshot)
+		{
+			IsRunning = snapshot.IsRunning && !snapshot.IsPaused;
+			IsPaused = snapshot.IsRunning && snapshot.IsPaused;
+			EmulationState = !snapshot.IsRunning ? "Stopped" : snapshot.IsPaused ? "Paused" : "Running";
+			FrameNumberText = snapshot.IsRunning ? snapshot.FrameCount.ToString("N0") : "—";
+
+			OraclePanelRuntimeSummary? s = snapshot.IsRunning ? snapshot.Summary : null;
+			HasRuntime = s != null;
+			if(s == null) {
+				AreaName = snapshot.IsRunning ? "State unavailable" : "No game running";
+				AreaDetail = snapshot.IsRunning ? "The Oracle runtime summary could not be read." : "Load the Oracle ROM to see live state.";
+				RoomName = ModeName = LinkForm = LinkPosition = HeartsText = MagicText = RupeesText = GameStateText = "—";
+				RoomDetail = ModeDetail = "";
+				Magic = 0;
+				UpdateHearts(0, 0);
+				RebuildPips(0, 0);
+				return;
+			}
+
+			string arrow = s.LinkDirection switch { "Up" => "↑", "Down" => "↓", "Left" => "←", "Right" => "→", _ => "?" };
+			AreaName = s.Indoors ? s.RoomName : s.AreaName;
+			AreaDetail = s.Indoors
+				? $"Room ${s.DungeonRoom:X3} · layout ${s.RoomLayout:X2} · indoors"
+				: $"Area ${s.AreaId:X2} · {s.MapName} · outdoors";
+			RoomName = s.Indoors ? s.MapName : s.RoomName;
+			RoomDetail = s.Indoors ? $"Area ${s.AreaId:X2} {s.AreaName}" : $"Room {s.RoomLabel}";
+			ModeName = s.ModeName;
+			ModeDetail = $"Submode ${s.Submode:X2} · Link state ${s.LinkState:X2}";
+			LinkForm = s.LinkFormName;
+			LinkPosition = $"{s.LinkX},{s.LinkY} {arrow}";
+			HeartsText = $"{Math.Floor(s.Health / 4.0) / 2.0:0.#} / {s.MaxHealth / 8}";
+			Magic = Math.Clamp(s.Magic, 0, 128);
+			MagicText = $"{s.Magic} / 128";
+			RupeesText = s.Rupees.ToString("N0");
+			GameStateText = s.GameState.ToString();
+			UpdateHearts(s.Health, s.MaxHealth);
+			RebuildPips(s.Crystals, s.Pendants);
+		}
+
+		private void UpdateHearts(int health, int maxHealth)
+		{
+			int containers = Math.Clamp(maxHealth / 8, 0, 20);
+			int key = containers * 1024 + Math.Clamp(health, 0, 255);
+			if(key == _lastHeartsKey) {
+				return;
+			}
+			_lastHeartsKey = key;
+			Hearts.Clear();
+			for(int i = 0; i < containers; i++) {
+				double fill = Math.Clamp((health - i * 8) / 8.0, 0, 1);
+				fill = Math.Floor(fill * 2) / 2; //Half hearts, like the game HUD
+				Hearts.Add(new OracleHeartViewModel { FillWidth = OracleHeartViewModel.HeartWidth * fill });
+			}
+		}
+
+		//Oracle keeps vanilla's crystal bit layout: D1 = $02 ... D6 = $01.
+		private static readonly (string Label, int Mask)[] CrystalBits = {
+			("1", 0x02), ("2", 0x10), ("3", 0x40), ("4", 0x20), ("5", 0x04), ("6", 0x01), ("7", 0x08)
+		};
+
+		private static readonly (int Mask, string Kind)[] PendantBits = {
+			(0x04, "pendant-green"), (0x02, "pendant-blue"), (0x01, "pendant-red")
+		};
+
+		private void RebuildPips(int crystals, int pendants)
+		{
+			if(crystals == _lastCrystals && pendants == _lastPendants) {
+				return;
+			}
+			_lastCrystals = crystals;
+			_lastPendants = pendants;
+
+			Crystals.Clear();
+			int crystalCount = 0;
+			foreach((string label, int mask) in CrystalBits) {
+				bool lit = (crystals & mask) != 0;
+				crystalCount += lit ? 1 : 0;
+				Crystals.Add(new OraclePipViewModel { Label = label, IsLit = lit, Kind = "crystal", Tooltip = $"Dungeon {label} crystal (bit ${mask:X2})" });
+			}
+			Pendants.Clear();
+			int pendantCount = 0;
+			foreach((int mask, string kind) in PendantBits) {
+				bool lit = (pendants & mask) != 0;
+				pendantCount += lit ? 1 : 0;
+				Pendants.Add(new OraclePipViewModel { IsLit = lit, Kind = kind, Tooltip = $"Pendant bit ${mask:X2}" });
+			}
+			CrystalCountText = $"{crystalCount} / 7";
+			PendantCountText = $"{pendantCount} / 3";
 		}
 
 		private sealed record PanelRefreshSnapshot(
@@ -655,6 +864,7 @@ namespace Mesen.ViewModels
 			string BuildFlagsDetail,
 			bool IsPaused,
 			string FrameText,
+			uint FrameCount,
 			OraclePanelRuntimeSummary? Summary
 		);
 
@@ -738,10 +948,21 @@ namespace Mesen.ViewModels
 			if(sanitized.Length > 220) {
 				sanitized = sanitized.Substring(0, 220) + "...";
 			}
-			_sessionEntries.Add($"[{DateTime.Now:HH:mm:ss}] {(success ? "OK " : "ERR")} {source}: {sanitized}");
+			DateTime now = DateTime.Now;
+			_sessionEntries.Add($"[{now:HH:mm:ss}] {(success ? "OK " : "ERR")} {source}: {sanitized}");
 			if(_sessionEntries.Count > MaxSessionEntries) {
 				_sessionEntries.RemoveRange(0, _sessionEntries.Count - MaxSessionEntries);
 			}
+			LogEntries.Insert(0, new OracleLogEntryViewModel {
+				Time = now.ToString("HH:mm:ss"),
+				Source = source,
+				Message = sanitized,
+				Success = success
+			});
+			while(LogEntries.Count > MaxSessionEntries) {
+				LogEntries.RemoveAt(LogEntries.Count - 1);
+			}
+			this.RaisePropertyChanged(nameof(HasLogEntries));
 			SessionLog = string.Join(Environment.NewLine, _sessionEntries);
 		}
 

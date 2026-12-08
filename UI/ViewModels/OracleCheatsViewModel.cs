@@ -127,7 +127,7 @@ namespace Mesen.ViewModels
 		public List<OracleCheatToggleViewModel> Toggles { get; init; } = new();
 	}
 
-	/// <summary>Cheats & Warps section of the Oracle tools pane (see <see cref="OracleCheats"/>).</summary>
+	/// <summary>Travel, Items, and Progress pages of the Oracle Tools window (see <see cref="OracleCheats"/>).</summary>
 	public class OracleCheatsViewModel : ViewModelBase
 	{
 		private readonly Func<string, Func<OracleActionResult>, Task<bool>> _runAction;

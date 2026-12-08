@@ -1,0 +1,898 @@
+<Window
+	xmlns="https://github.com/avaloniaui"
+	xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+	xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+	xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+	xmlns:vm="using:Mesen.ViewModels"
+	mc:Ignorable="d" d:DesignWidth="960" d:DesignHeight="640"
+	x:Class="Mesen.Windows.OracleToolsWindow"
+	x:DataType="vm:OracleDebugPanelViewModel"
+	Title="Oracle Tools"
+	Width="960" Height="640"
+	MinWidth="760" MinHeight="560"
+	RequestedThemeVariant="Dark"
+	Background="#121519"
+	Foreground="#E8E2CC"
+>
+	<Design.DataContext>
+		<vm:OracleDebugPanelViewModel />
+	</Design.DataContext>
+
+	<Window.Resources>
+		<StreamGeometry x:Key="HeartGeometry">M 7,12.6 C 7,12.6 0,8.2 0,3.9 C 0,1.7 1.7,0 3.8,0 C 5.2,0 6.4,0.8 7,2 C 7.6,0.8 8.8,0 10.2,0 C 12.3,0 14,1.7 14,3.9 C 14,8.2 7,12.6 7,12.6 Z</StreamGeometry>
+		<StreamGeometry x:Key="RupeeGeometry">M 5,0 L 10,4 L 10,12 L 5,16 L 0,12 L 0,4 Z</StreamGeometry>
+		<StreamGeometry x:Key="CrystalGeometry">M 6,0 L 12,6 L 6,16 L 0,6 Z</StreamGeometry>
+		<StreamGeometry x:Key="TriforceGeometry">M 9,0 L 13.5,7.8 L 4.5,7.8 Z M 4.5,7.8 L 9,15.6 L 0,15.6 Z M 13.5,7.8 L 18,15.6 L 9,15.6 Z</StreamGeometry>
+		<!-- Nav icons (20x20 boxes) -->
+		<StreamGeometry x:Key="IconOverview">M 1,1 L 9,1 L 9,9 L 1,9 Z M 11,1 L 19,1 L 19,6 L 11,6 Z M 11,8 L 19,8 L 19,19 L 11,19 Z M 1,11 L 9,11 L 9,19 L 1,19 Z</StreamGeometry>
+		<StreamGeometry x:Key="IconCapture">M 2,5 L 6,5 L 8,2 L 12,2 L 14,5 L 18,5 L 18,17 L 2,17 Z M 10,7 A 4,4 0 1 0 10,15 A 4,4 0 1 0 10,7 Z</StreamGeometry>
+		<StreamGeometry x:Key="IconTravel">M 10,0 C 5.6,0 2,3.6 2,8 C 2,13.5 10,20 10,20 C 10,20 18,13.5 18,8 C 18,3.6 14.4,0 10,0 Z M 10,4.5 A 3.5,3.5 0 1 0 10,11.5 A 3.5,3.5 0 1 0 10,4.5 Z</StreamGeometry>
+		<StreamGeometry x:Key="IconItems">M 15.5,0 L 20,0 L 20,4.5 L 9,15.5 L 11,17.5 L 9.5,19 L 6.8,16.3 L 3,20 L 0,17 L 3.7,13.2 L 1,10.5 L 2.5,9 L 4.5,11 Z</StreamGeometry>
+		<StreamGeometry x:Key="IconProgress">M 10,0 L 15,8.66 L 5,8.66 Z M 5,8.66 L 10,17.32 L 0,17.32 Z M 15,8.66 L 20,17.32 L 10,17.32 Z</StreamGeometry>
+		<StreamGeometry x:Key="IconActions">M 11,0 L 3,11 L 9,11 L 8,20 L 17,8 L 11,8 Z</StreamGeometry>
+		<StreamGeometry x:Key="IconMacros">M 1,1 L 8,1 L 8,8 L 1,8 Z M 12,1 L 19,1 L 19,8 L 12,8 Z M 1,12 L 8,12 L 8,19 L 1,19 Z M 13,11 L 19,15.5 L 13,20 Z</StreamGeometry>
+		<StreamGeometry x:Key="IconLog">M 2,2 L 18,2 L 18,5 L 2,5 Z M 2,8.5 L 14,8.5 L 14,11.5 L 2,11.5 Z M 2,15 L 16,15 L 16,18 L 2,18 Z</StreamGeometry>
+		<StreamGeometry x:Key="IconRefresh">M 10,2 A 8,8 0 1 0 18,10 L 15.5,10 A 5.5,5.5 0 1 1 10,4.5 L 10,8 L 15,3.25 L 10,-1.5 Z</StreamGeometry>
+	</Window.Resources>
+
+	<Window.Styles>
+		<!-- Palette: night moss + triforce gold + socket teal (matches the RG353P Workshop slate) -->
+		<Style Selector="Border.card">
+			<Setter Property="Background" Value="#1B2026" />
+			<Setter Property="BorderBrush" Value="#2A3139" />
+			<Setter Property="BorderThickness" Value="1" />
+			<Setter Property="CornerRadius" Value="10" />
+			<Setter Property="Padding" Value="16,14" />
+		</Style>
+		<Style Selector="TextBlock.eyebrow">
+			<Setter Property="FontSize" Value="10" />
+			<Setter Property="FontWeight" Value="SemiBold" />
+			<Setter Property="LetterSpacing" Value="1.4" />
+			<Setter Property="Foreground" Value="#D4A017" />
+		</Style>
+		<Style Selector="TextBlock.title">
+			<Setter Property="FontSize" Value="20" />
+			<Setter Property="FontWeight" Value="SemiBold" />
+			<Setter Property="Foreground" Value="#F3EDD8" />
+			<Setter Property="TextTrimming" Value="CharacterEllipsis" />
+		</Style>
+		<Style Selector="TextBlock.big">
+			<Setter Property="FontSize" Value="17" />
+			<Setter Property="FontWeight" Value="SemiBold" />
+			<Setter Property="Foreground" Value="#F3EDD8" />
+			<Setter Property="TextTrimming" Value="CharacterEllipsis" />
+		</Style>
+		<Style Selector="TextBlock.muted">
+			<Setter Property="FontSize" Value="12" />
+			<Setter Property="Foreground" Value="#8C96A0" />
+			<Setter Property="TextWrapping" Value="Wrap" />
+		</Style>
+		<Style Selector="TextBlock.mono">
+			<Setter Property="FontFamily" Value="Menlo, Consolas, monospace" />
+		</Style>
+		<Style Selector="TextBlock.section-title">
+			<Setter Property="FontSize" Value="22" />
+			<Setter Property="FontWeight" Value="SemiBold" />
+			<Setter Property="Foreground" Value="#F3EDD8" />
+		</Style>
+
+		<!-- Nav rail -->
+		<Style Selector="ListBox.nav">
+			<Setter Property="Background" Value="Transparent" />
+			<Setter Property="BorderThickness" Value="0" />
+			<Setter Property="Padding" Value="0" />
+		</Style>
+		<Style Selector="ListBox.nav ListBoxItem">
+			<Setter Property="Padding" Value="0" />
+			<Setter Property="Margin" Value="8,2" />
+			<Setter Property="CornerRadius" Value="10" />
+			<Setter Property="Cursor" Value="Hand" />
+		</Style>
+		<Style Selector="ListBox.nav ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+			<Setter Property="Background" Value="Transparent" />
+			<Setter Property="CornerRadius" Value="10" />
+		</Style>
+		<Style Selector="ListBox.nav ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+			<Setter Property="Background" Value="#1F252C" />
+		</Style>
+		<Style Selector="ListBox.nav ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+			<Setter Property="Background" Value="#2A2615" />
+		</Style>
+		<Style Selector="ListBox.nav ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+			<Setter Property="Background" Value="#332E18" />
+		</Style>
+		<Style Selector="ListBox.nav ListBoxItem Path.nav-icon">
+			<Setter Property="Fill" Value="#7D8790" />
+		</Style>
+		<Style Selector="ListBox.nav ListBoxItem:selected Path.nav-icon">
+			<Setter Property="Fill" Value="#D4A017" />
+		</Style>
+		<Style Selector="ListBox.nav ListBoxItem TextBlock.nav-label">
+			<Setter Property="Foreground" Value="#8C96A0" />
+			<Setter Property="FontSize" Value="11" />
+			<Setter Property="HorizontalAlignment" Value="Center" />
+		</Style>
+		<Style Selector="ListBox.nav ListBoxItem:selected TextBlock.nav-label">
+			<Setter Property="Foreground" Value="#F3EDD8" />
+		</Style>
+
+		<!-- Status dots / pills -->
+		<Style Selector="Ellipse.dot">
+			<Setter Property="Width" Value="8" />
+			<Setter Property="Height" Value="8" />
+			<Setter Property="Fill" Value="#59626B" />
+		</Style>
+		<Style Selector="Ellipse.dot.on">
+			<Setter Property="Fill" Value="#4CC26A" />
+		</Style>
+		<Style Selector="Ellipse.dot.warn">
+			<Setter Property="Fill" Value="#E0A93E" />
+		</Style>
+		<Style Selector="Border.pill">
+			<Setter Property="Background" Value="#262C33" />
+			<Setter Property="CornerRadius" Value="12" />
+			<Setter Property="Padding" Value="10,4" />
+		</Style>
+		<Style Selector="Border.pill.running">
+			<Setter Property="Background" Value="#16351F" />
+		</Style>
+		<Style Selector="Border.pill.paused">
+			<Setter Property="Background" Value="#3A3016" />
+		</Style>
+
+		<!-- Progress pips -->
+		<Style Selector="Path.pip">
+			<Setter Property="Fill" Value="#2B323A" />
+			<Setter Property="Stroke" Value="#3C454E" />
+			<Setter Property="StrokeThickness" Value="1" />
+		</Style>
+		<Style Selector="Path.pip.lit">
+			<Setter Property="Fill" Value="#5FD0E6" />
+			<Setter Property="Stroke" Value="#B7F0FA" />
+		</Style>
+		<Style Selector="Ellipse.pendant">
+			<Setter Property="Width" Value="16" />
+			<Setter Property="Height" Value="16" />
+			<Setter Property="Fill" Value="#2B323A" />
+			<Setter Property="Stroke" Value="#3C454E" />
+			<Setter Property="StrokeThickness" Value="1" />
+		</Style>
+		<Style Selector="Ellipse.pendant.lit.pendant-green">
+			<Setter Property="Fill" Value="#4CC26A" />
+		</Style>
+		<Style Selector="Ellipse.pendant.lit.pendant-blue">
+			<Setter Property="Fill" Value="#4D8FE8" />
+		</Style>
+		<Style Selector="Ellipse.pendant.lit.pendant-red">
+			<Setter Property="Fill" Value="#E0443E" />
+		</Style>
+
+		<!-- Buttons. Not "accent": Fluent's own Button.accent template style (system accent colour) would win. -->
+		<Style Selector="Button.gold">
+			<Setter Property="Background" Value="#D4A017" />
+			<Setter Property="Foreground" Value="#1A1405" />
+			<Setter Property="FontWeight" Value="SemiBold" />
+			<Setter Property="CornerRadius" Value="8" />
+			<Setter Property="Padding" Value="16,8" />
+		</Style>
+		<Style Selector="Button.gold:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+			<Setter Property="Background" Value="#E6B52A" />
+			<Setter Property="Foreground" Value="#1A1405" />
+		</Style>
+		<Style Selector="Button.gold:pressed /template/ ContentPresenter#PART_ContentPresenter">
+			<Setter Property="Background" Value="#B8890F" />
+			<Setter Property="Foreground" Value="#1A1405" />
+		</Style>
+		<Style Selector="Button.soft">
+			<Setter Property="Background" Value="#262C33" />
+			<Setter Property="Foreground" Value="#E8E2CC" />
+			<Setter Property="CornerRadius" Value="8" />
+			<Setter Property="Padding" Value="12,6" />
+		</Style>
+		<Style Selector="Button.soft:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+			<Setter Property="Background" Value="#303740" />
+			<Setter Property="Foreground" Value="#F3EDD8" />
+		</Style>
+		<Style Selector="Button.icon">
+			<Setter Property="Background" Value="Transparent" />
+			<Setter Property="Padding" Value="6" />
+			<Setter Property="CornerRadius" Value="8" />
+		</Style>
+		<Style Selector="Button.icon:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+			<Setter Property="Background" Value="#262C33" />
+		</Style>
+
+		<!-- Action + macro tiles -->
+		<Style Selector="Border.tile">
+			<Setter Property="Background" Value="#1B2026" />
+			<Setter Property="BorderBrush" Value="#2A3139" />
+			<Setter Property="BorderThickness" Value="1" />
+			<Setter Property="CornerRadius" Value="10" />
+			<Setter Property="Padding" Value="14,12" />
+			<Setter Property="Margin" Value="0,0,12,12" />
+			<Setter Property="Width" Value="300" />
+		</Style>
+		<Style Selector="Button.macro">
+			<Setter Property="Width" Value="190" />
+			<Setter Property="Height" Value="78" />
+			<Setter Property="Margin" Value="0,0,10,10" />
+			<Setter Property="Padding" Value="12,10" />
+			<Setter Property="CornerRadius" Value="10" />
+			<Setter Property="Background" Value="#1B2026" />
+			<Setter Property="BorderBrush" Value="#2A3139" />
+			<Setter Property="BorderThickness" Value="1" />
+			<Setter Property="HorizontalContentAlignment" Value="Stretch" />
+			<Setter Property="VerticalContentAlignment" Value="Stretch" />
+		</Style>
+		<Style Selector="Button.macro:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+			<Setter Property="Background" Value="#232930" />
+			<Setter Property="BorderBrush" Value="#D4A017" />
+		</Style>
+		<Style Selector="Button.macro.primary">
+			<Setter Property="BorderBrush" Value="#8A6A12" />
+			<Setter Property="Background" Value="#221F14" />
+		</Style>
+
+		<Style Selector="TextBox">
+			<Setter Property="CornerRadius" Value="6" />
+		</Style>
+		<Style Selector="ComboBox">
+			<Setter Property="CornerRadius" Value="6" />
+		</Style>
+		<Style Selector="TextBlock.field">
+			<Setter Property="FontSize" Value="12" />
+			<Setter Property="Foreground" Value="#8C96A0" />
+			<Setter Property="VerticalAlignment" Value="Center" />
+		</Style>
+		<Style Selector="TextBlock.value">
+			<Setter Property="FontFamily" Value="Menlo, Consolas, monospace" />
+			<Setter Property="FontSize" Value="12" />
+			<Setter Property="TextTrimming" Value="CharacterEllipsis" />
+			<Setter Property="Margin" Value="0,0,0,4" />
+		</Style>
+		<Style Selector="CheckBox.toggle">
+			<Setter Property="Width" Value="168" />
+			<Setter Property="MinHeight" Value="0" />
+			<Setter Property="Margin" Value="0,0,6,2" />
+		</Style>
+		<Style Selector="ListBox.warps">
+			<Setter Property="Background" Value="#14181C" />
+			<Setter Property="CornerRadius" Value="8" />
+			<Setter Property="BorderBrush" Value="#2A3139" />
+			<Setter Property="BorderThickness" Value="1" />
+		</Style>
+		<Style Selector="ListBox.warps ListBoxItem">
+			<Setter Property="Padding" Value="10,5" />
+			<Setter Property="MinHeight" Value="0" />
+		</Style>
+
+		<!-- Log -->
+		<Style Selector="Border.badge">
+			<Setter Property="CornerRadius" Value="4" />
+			<Setter Property="Padding" Value="6,1" />
+			<Setter Property="Background" Value="#4A1F1D" />
+			<Setter Property="VerticalAlignment" Value="Top" />
+		</Style>
+		<Style Selector="Border.badge.ok">
+			<Setter Property="Background" Value="#16351F" />
+		</Style>
+		<Style Selector="Border.badge TextBlock">
+			<Setter Property="Foreground" Value="#F0A39E" />
+			<Setter Property="FontSize" Value="10" />
+			<Setter Property="FontWeight" Value="Bold" />
+		</Style>
+		<Style Selector="Border.badge.ok TextBlock">
+			<Setter Property="Foreground" Value="#8FE0A5" />
+		</Style>
+	</Window.Styles>
+
+	<Grid ColumnDefinitions="92,*" RowDefinitions="*,Auto">
+		<!-- ============ Nav rail ============ -->
+		<Border Grid.Column="0" Grid.RowSpan="2" Background="#0D1013" BorderBrush="#1F252C" BorderThickness="0,0,1,0">
+			<DockPanel>
+				<StackPanel DockPanel.Dock="Top" Margin="0,14,0,10" Spacing="4" HorizontalAlignment="Center">
+					<Path Data="{StaticResource TriforceGeometry}" Fill="#D4A017" Width="24" Height="21" Stretch="Uniform" HorizontalAlignment="Center" />
+					<TextBlock Text="ORACLE" Classes="eyebrow" HorizontalAlignment="Center" Margin="0,4,0,0" />
+				</StackPanel>
+				<TextBlock DockPanel.Dock="Bottom" Text="{Binding ToggleShortcutText}" FontSize="10" Foreground="#59626B" HorizontalAlignment="Center" Margin="0,0,0,12" ToolTip.Tip="Open or close this window from the game window" />
+				<ListBox Classes="nav" SelectedIndex="{Binding SelectedToolPageIndex}" ScrollViewer.VerticalScrollBarVisibility="Auto">
+					<ListBoxItem ToolTip.Tip="Live game state" AutomationProperties.Name="Overview">
+						<StackPanel Spacing="4" Margin="0,7">
+							<Path Classes="nav-icon" Data="{StaticResource IconOverview}" Width="18" Height="18" Stretch="Uniform" />
+							<TextBlock Classes="nav-label" Text="Overview" />
+						</StackPanel>
+					</ListBoxItem>
+					<ListBoxItem ToolTip.Tip="Warps, entrances, checkpoints" AutomationProperties.Name="Travel">
+						<StackPanel Spacing="4" Margin="0,7">
+							<Path Classes="nav-icon" Data="{StaticResource IconTravel}" Width="18" Height="18" Stretch="Uniform" />
+							<TextBlock Classes="nav-label" Text="Travel" />
+						</StackPanel>
+					</ListBoxItem>
+					<ListBoxItem ToolTip.Tip="Equipment and inventory" AutomationProperties.Name="Items">
+						<StackPanel Spacing="4" Margin="0,7">
+							<Path Classes="nav-icon" Data="{StaticResource IconItems}" Width="18" Height="18" Stretch="Uniform" />
+							<TextBlock Classes="nav-label" Text="Items" />
+						</StackPanel>
+					</ListBoxItem>
+					<ListBoxItem ToolTip.Tip="Profiles and story flags" AutomationProperties.Name="Progress">
+						<StackPanel Spacing="4" Margin="0,7">
+							<Path Classes="nav-icon" Data="{StaticResource IconProgress}" Width="18" Height="18" Stretch="Uniform" />
+							<TextBlock Classes="nav-label" Text="Progress" />
+						</StackPanel>
+					</ListBoxItem>
+					<ListBoxItem ToolTip.Tip="Save state + screenshot, shared jumps" AutomationProperties.Name="Capture">
+						<StackPanel Spacing="4" Margin="0,7">
+							<Path Classes="nav-icon" Data="{StaticResource IconCapture}" Width="18" Height="18" Stretch="Uniform" />
+							<TextBlock Classes="nav-label" Text="Capture" />
+						</StackPanel>
+					</ListBoxItem>
+					<ListBoxItem ToolTip.Tip="Macro deck" AutomationProperties.Name="Macros">
+						<StackPanel Spacing="4" Margin="0,7">
+							<Path Classes="nav-icon" Data="{StaticResource IconMacros}" Width="18" Height="18" Stretch="Uniform" />
+							<TextBlock Classes="nav-label" Text="Macros" />
+						</StackPanel>
+					</ListBoxItem>
+					<ListBoxItem ToolTip.Tip="Session log" AutomationProperties.Name="Log">
+						<StackPanel Spacing="4" Margin="0,7">
+							<Path Classes="nav-icon" Data="{StaticResource IconLog}" Width="18" Height="18" Stretch="Uniform" />
+							<TextBlock Classes="nav-label" Text="Log" />
+						</StackPanel>
+					</ListBoxItem>
+				</ListBox>
+			</DockPanel>
+		</Border>
+
+		<!-- ============ Content ============ -->
+		<DockPanel Grid.Column="1" Grid.Row="0">
+			<!-- Header: what is running, plus playback controls reachable from every page -->
+			<Border DockPanel.Dock="Top" Padding="24,14,16,10">
+				<Grid ColumnDefinitions="*,Auto,Auto">
+					<StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+						<TextBlock Classes="eyebrow" Text="ORACLE TOOLS" />
+						<TextBlock Classes="title" Text="{Binding RomText}" ToolTip.Tip="{Binding RomText}" />
+					</StackPanel>
+					<StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="12,0,0,0">
+						<Border Classes="pill" Classes.running="{Binding IsRunning}" Classes.paused="{Binding IsPaused}">
+							<StackPanel Orientation="Horizontal" Spacing="6">
+								<Ellipse Classes="dot" Classes.on="{Binding IsRunning}" Classes.warn="{Binding IsPaused}" VerticalAlignment="Center" />
+								<TextBlock Text="{Binding EmulationState}" FontSize="12" FontWeight="SemiBold" />
+							</StackPanel>
+						</Border>
+						<Border Classes="pill">
+							<StackPanel Orientation="Horizontal" Spacing="6">
+								<TextBlock Text="Frame" FontSize="12" Foreground="#8C96A0" />
+								<TextBlock Classes="mono" Text="{Binding FrameNumberText}" FontSize="12" />
+							</StackPanel>
+						</Border>
+					</StackPanel>
+					<StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="12,0,0,0">
+						<Button Classes="soft" Content="{Binding PauseButtonText}" Click="OnPauseClick" MinWidth="76" HorizontalContentAlignment="Center" />
+						<TextBox Width="52" Text="{Binding FrameAdvanceCount}" HorizontalContentAlignment="Right" ToolTip.Tip="Frames to step" />
+						<Button Classes="soft" Content="Step" Click="OnFrameAdvanceClick" IsEnabled="{Binding !IsCommandInFlight}" ToolTip.Tip="Step the emulator by this many frames" />
+						<Button Classes="icon" Click="OnRefreshClick" ToolTip.Tip="Refresh now" AutomationProperties.Name="Refresh now">
+							<Path Data="{StaticResource IconRefresh}" Fill="#8C96A0" Width="15" Height="15" Stretch="Uniform" />
+						</Button>
+					</StackPanel>
+				</Grid>
+			</Border>
+
+			<ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" Height="2" MinHeight="2" Margin="24,0" Foreground="#D4A017" Background="Transparent" IsVisible="{Binding IsCommandInFlight}" />
+
+			<Panel>
+				<!-- ===== Overview ===== -->
+				<ScrollViewer IsVisible="{Binding IsOverviewPage}" Padding="24,8,24,20">
+					<StackPanel Spacing="12">
+						<Border Classes="card" IsVisible="{Binding HasNoRuntime}" Background="#1A1D14" BorderBrush="#3A3417">
+							<StackPanel Spacing="4">
+								<TextBlock Classes="big" Text="{Binding AreaName}" />
+								<TextBlock Classes="muted" Text="{Binding AreaDetail}" />
+							</StackPanel>
+						</Border>
+
+						<Grid ColumnDefinitions="*,12,*" RowDefinitions="Auto,12,Auto" IsVisible="{Binding HasRuntime}">
+							<!-- Location -->
+							<Border Grid.Column="0" Grid.Row="0" Classes="card">
+								<StackPanel Spacing="10">
+									<TextBlock Classes="eyebrow" Text="LOCATION" />
+									<StackPanel Spacing="2">
+										<TextBlock Classes="big" Text="{Binding AreaName}" ToolTip.Tip="{Binding AreaName}" />
+										<TextBlock Classes="muted mono" Text="{Binding AreaDetail}" />
+									</StackPanel>
+									<Border Height="1" Background="#2A3139" />
+									<StackPanel Spacing="2">
+										<TextBlock Text="{Binding RoomName}" FontSize="14" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding RoomName}" />
+										<TextBlock Classes="muted mono" Text="{Binding RoomDetail}" />
+									</StackPanel>
+								</StackPanel>
+							</Border>
+
+							<!-- Link -->
+							<Border Grid.Column="2" Grid.Row="0" Classes="card">
+								<StackPanel Spacing="10">
+									<Grid ColumnDefinitions="*,Auto">
+										<TextBlock Classes="eyebrow" Text="LINK" />
+										<TextBlock Grid.Column="1" Classes="mono" Text="{Binding HeartsText}" FontSize="12" Foreground="#F0A39E" />
+									</Grid>
+									<ItemsControl ItemsSource="{Binding Hearts}">
+										<ItemsControl.ItemsPanel>
+											<ItemsPanelTemplate>
+												<WrapPanel Orientation="Horizontal" />
+											</ItemsPanelTemplate>
+										</ItemsControl.ItemsPanel>
+										<ItemsControl.ItemTemplate>
+											<DataTemplate x:DataType="vm:OracleHeartViewModel">
+												<Panel Width="14" Height="13" Margin="0,0,3,3">
+													<Path Data="{StaticResource HeartGeometry}" Fill="#3A2A2C" Stretch="Fill" />
+													<Border Width="{Binding FillWidth}" HorizontalAlignment="Left" ClipToBounds="True">
+														<Path Data="{StaticResource HeartGeometry}" Fill="#E0443E" Stretch="Fill" Width="14" Height="13" HorizontalAlignment="Left" />
+													</Border>
+												</Panel>
+											</DataTemplate>
+										</ItemsControl.ItemTemplate>
+									</ItemsControl>
+									<Grid ColumnDefinitions="Auto,*,Auto">
+										<TextBlock Text="Magic" FontSize="12" Foreground="#8C96A0" VerticalAlignment="Center" Margin="0,0,10,0" />
+										<ProgressBar Grid.Column="1" Minimum="0" Maximum="128" Value="{Binding Magic}" Height="8" MinHeight="8" CornerRadius="4" Foreground="#4CC26A" Background="#262C33" VerticalAlignment="Center" />
+										<TextBlock Grid.Column="2" Classes="mono" Text="{Binding MagicText}" FontSize="11" Foreground="#8C96A0" Margin="10,0,0,0" VerticalAlignment="Center" />
+									</Grid>
+									<Grid ColumnDefinitions="Auto,Auto,*,Auto">
+										<Path Data="{StaticResource RupeeGeometry}" Fill="#4CC26A" Width="9" Height="14" Stretch="Uniform" VerticalAlignment="Center" />
+										<TextBlock Grid.Column="1" Classes="mono" Text="{Binding RupeesText}" FontSize="14" Margin="8,0,0,0" VerticalAlignment="Center" />
+										<StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+											<TextBlock Text="{Binding LinkForm}" FontSize="12" />
+											<TextBlock Text="·" FontSize="12" Foreground="#59626B" />
+											<TextBlock Classes="mono" Text="{Binding LinkPosition}" FontSize="12" Foreground="#8C96A0" />
+										</StackPanel>
+									</Grid>
+								</StackPanel>
+							</Border>
+
+							<!-- Progress -->
+							<Border Grid.Column="0" Grid.Row="2" Classes="card">
+								<StackPanel Spacing="12">
+									<TextBlock Classes="eyebrow" Text="PROGRESS" />
+									<StackPanel Spacing="6">
+										<Grid ColumnDefinitions="*,Auto">
+											<TextBlock Text="Crystals" FontSize="12" Foreground="#8C96A0" />
+											<TextBlock Grid.Column="1" Classes="mono" Text="{Binding CrystalCountText}" FontSize="12" />
+										</Grid>
+										<ItemsControl ItemsSource="{Binding Crystals}">
+											<ItemsControl.ItemsPanel>
+												<ItemsPanelTemplate>
+													<StackPanel Orientation="Horizontal" Spacing="10" />
+												</ItemsPanelTemplate>
+											</ItemsControl.ItemsPanel>
+											<ItemsControl.ItemTemplate>
+												<DataTemplate x:DataType="vm:OraclePipViewModel">
+													<StackPanel Spacing="3" ToolTip.Tip="{Binding Tooltip}">
+														<Path Classes="pip" Classes.lit="{Binding IsLit}" Data="{StaticResource CrystalGeometry}" Width="14" Height="19" Stretch="Uniform" HorizontalAlignment="Center" />
+														<TextBlock Text="{Binding Label}" FontSize="10" Foreground="#8C96A0" HorizontalAlignment="Center" />
+													</StackPanel>
+												</DataTemplate>
+											</ItemsControl.ItemTemplate>
+										</ItemsControl>
+									</StackPanel>
+									<Grid ColumnDefinitions="Auto,*,Auto">
+										<TextBlock Text="Pendants" FontSize="12" Foreground="#8C96A0" VerticalAlignment="Center" Margin="0,0,12,0" />
+										<ItemsControl Grid.Column="1" ItemsSource="{Binding Pendants}" VerticalAlignment="Center">
+											<ItemsControl.ItemsPanel>
+												<ItemsPanelTemplate>
+													<StackPanel Orientation="Horizontal" Spacing="8" />
+												</ItemsPanelTemplate>
+											</ItemsControl.ItemsPanel>
+											<ItemsControl.ItemTemplate>
+												<DataTemplate x:DataType="vm:OraclePipViewModel">
+													<Ellipse Classes="pendant" Classes.lit="{Binding IsLit}" Classes.pendant-green="{Binding IsGreen}" Classes.pendant-blue="{Binding IsBlue}" Classes.pendant-red="{Binding IsRed}" ToolTip.Tip="{Binding Tooltip}" />
+												</DataTemplate>
+											</ItemsControl.ItemTemplate>
+										</ItemsControl>
+										<TextBlock Grid.Column="2" Classes="mono" Text="{Binding PendantCountText}" FontSize="12" VerticalAlignment="Center" />
+									</Grid>
+									<Grid ColumnDefinitions="*,Auto">
+										<TextBlock Text="GameState" FontSize="12" Foreground="#8C96A0" />
+										<TextBlock Grid.Column="1" Classes="mono" Text="{Binding GameStateText}" FontSize="12" />
+									</Grid>
+								</StackPanel>
+							</Border>
+
+							<!-- Engine -->
+							<Border Grid.Column="2" Grid.Row="2" Classes="card">
+								<StackPanel Spacing="10">
+									<TextBlock Classes="eyebrow" Text="ENGINE" />
+									<StackPanel Spacing="2">
+										<TextBlock Classes="big" Text="{Binding ModeName}" />
+										<TextBlock Classes="muted mono" Text="{Binding ModeDetail}" />
+									</StackPanel>
+									<Border Height="1" Background="#2A3139" />
+									<StackPanel Spacing="2">
+										<TextBlock Text="Build flags" FontSize="12" Foreground="#8C96A0" />
+										<TextBlock Classes="mono" Text="{Binding BuildFlagsText}" FontSize="12" TextWrapping="Wrap" ToolTip.Tip="{Binding BuildFlagsDetail}" />
+									</StackPanel>
+								</StackPanel>
+							</Border>
+						</Grid>
+					</StackPanel>
+				</ScrollViewer>
+
+				<!-- ===== Travel ===== -->
+				<Grid IsVisible="{Binding IsTravelPage}" Margin="24,8,24,20" ColumnDefinitions="*,16,300">
+					<DockPanel Grid.Column="0">
+						<StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,10">
+							<TextBlock Classes="section-title" Text="Travel" />
+							<TextBox Text="{Binding Cheats.WarpSearchText}" Watermark="Search warps: d1, shop, abyss, 0x26" />
+						</StackPanel>
+						<Button DockPanel.Dock="Bottom" Classes="gold" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,10,0,0" Content="Warp to selection" Click="OnWarpChoiceClick" IsEnabled="{Binding !IsCommandInFlight}" ToolTip.Tip="Entrances: door entry from the overworld, reload from indoors. Areas: dungeon-exit load. Double-click a row to warp." />
+						<ListBox Classes="warps" ItemsSource="{Binding Cheats.WarpResults}" SelectedItem="{Binding Cheats.SelectedWarp}" DoubleTapped="OnWarpChoiceDoubleTapped">
+							<ListBox.ItemTemplate>
+								<DataTemplate x:DataType="vm:OracleWarpChoiceViewModel">
+									<TextBlock Text="{Binding DisplayLabel}" ToolTip.Tip="{Binding Detail}" TextTrimming="CharacterEllipsis" />
+								</DataTemplate>
+							</ListBox.ItemTemplate>
+						</ListBox>
+					</DockPanel>
+					<ScrollViewer Grid.Column="2">
+						<StackPanel Spacing="12">
+							<Border Classes="card">
+								<StackPanel Spacing="8">
+									<TextBlock Classes="eyebrow" Text="CHECKPOINT" />
+									<ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Cheats.Checkpoints}" SelectedItem="{Binding Cheats.SelectedCheckpoint}">
+										<ComboBox.ItemTemplate>
+											<DataTemplate x:DataType="vm:OracleCheckpointOptionViewModel">
+												<TextBlock Text="{Binding DisplayLabel}" ToolTip.Tip="{Binding Notes}" TextTrimming="CharacterEllipsis" />
+											</DataTemplate>
+										</ComboBox.ItemTemplate>
+									</ComboBox>
+									<Button Classes="gold" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Jump" Click="OnJumpCheckpointClick" IsEnabled="{Binding !IsCommandInFlight}" />
+									<TextBlock Classes="muted" Text="Loads a checkpoint and replaces save slot 1." ToolTip.Tip="{Binding Cheats.CheckpointHint}" />
+								</StackPanel>
+							</Border>
+							<Border Classes="card">
+								<StackPanel Spacing="8">
+									<TextBlock Classes="eyebrow" Text="BY ID" />
+									<Grid ColumnDefinitions="96,*,6,Auto">
+										<TextBlock Classes="field" Text="Entrance $" />
+										<TextBox Grid.Column="1" Text="{Binding WarpEntranceHex}" Watermark="76" />
+										<Button Grid.Column="3" Classes="soft" Content="Go" Click="OnWarpEntranceClick" IsEnabled="{Binding !IsCommandInFlight}" />
+									</Grid>
+									<Grid ColumnDefinitions="96,*,6,Auto" IsVisible="{Binding CanFallToRoom}">
+										<TextBlock Classes="field" Text="Fall to room $" />
+										<TextBox Grid.Column="1" Text="{Binding FallRoomHex}" Watermark="77" ToolTip.Tip="Same dungeon only" />
+										<Button Grid.Column="3" Classes="soft" Content="Go" Click="OnFallToRoomClick" IsEnabled="{Binding !IsCommandInFlight}" />
+									</Grid>
+									<Grid ColumnDefinitions="96,*,6,Auto" ToolTip.Tip="Spawns the sprite 16 px right of Link through its init routine. The room's sprite graphics must already include it.">
+										<TextBlock Classes="field" Text="Spawn sprite $" />
+										<TextBox Grid.Column="1" Text="{Binding SpawnSpriteHex}" Watermark="C3" />
+										<Button Grid.Column="3" Classes="soft" Content="Go" Click="OnSpawnSpriteClick" IsEnabled="{Binding !IsCommandInFlight}" />
+									</Grid>
+								</StackPanel>
+							</Border>
+						</StackPanel>
+					</ScrollViewer>
+				</Grid>
+
+				<!-- ===== Items ===== -->
+				<DockPanel IsVisible="{Binding IsItemsPage}" Margin="24,8,24,20">
+					<Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,12">
+						<StackPanel Spacing="4">
+							<TextBlock Classes="section-title" Text="Items" />
+							<TextBlock Classes="muted" Text="Edits go to WRAM at once. Sync WRAM → SRAM on Progress keeps them in the save." />
+						</StackPanel>
+						<Button Grid.Column="1" Classes="gold" VerticalAlignment="Bottom" Content="Refill health + magic" Click="OnRefillClick" IsEnabled="{Binding !IsCommandInFlight}" />
+					</Grid>
+					<ScrollViewer HorizontalScrollBarVisibility="Disabled">
+						<StackPanel Spacing="12">
+							<Border Classes="card">
+								<StackPanel Spacing="8">
+									<TextBlock Classes="eyebrow" Text="EQUIPMENT" />
+									<ItemsControl ItemsSource="{Binding Cheats.ItemChoices}">
+										<ItemsControl.ItemsPanel>
+											<ItemsPanelTemplate>
+												<WrapPanel Orientation="Horizontal" />
+											</ItemsPanelTemplate>
+										</ItemsControl.ItemsPanel>
+										<ItemsControl.ItemTemplate>
+											<DataTemplate x:DataType="vm:OracleCheatChoiceViewModel">
+												<Grid ColumnDefinitions="90,170" Margin="0,0,18,6">
+													<TextBlock Classes="field" Text="{Binding Label}" ToolTip.Tip="{Binding Tip}" />
+													<ComboBox Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding Choices}" SelectedItem="{Binding SelectedChoice}">
+														<ComboBox.ItemTemplate>
+															<DataTemplate x:DataType="vm:OracleCheatChoiceValueViewModel">
+																<TextBlock Text="{Binding Label}" />
+															</DataTemplate>
+														</ComboBox.ItemTemplate>
+													</ComboBox>
+												</Grid>
+											</DataTemplate>
+										</ItemsControl.ItemTemplate>
+									</ItemsControl>
+								</StackPanel>
+							</Border>
+							<Border Classes="card">
+								<StackPanel Spacing="8">
+									<TextBlock Classes="eyebrow" Text="INVENTORY" />
+									<ItemsControl ItemsSource="{Binding Cheats.ItemToggles}">
+										<ItemsControl.ItemsPanel>
+											<ItemsPanelTemplate>
+												<WrapPanel Orientation="Horizontal" />
+											</ItemsPanelTemplate>
+										</ItemsControl.ItemsPanel>
+										<ItemsControl.ItemTemplate>
+											<DataTemplate x:DataType="vm:OracleCheatToggleViewModel">
+												<CheckBox Classes="toggle" Content="{Binding Label}" IsChecked="{Binding IsChecked}" ToolTip.Tip="{Binding Tip}" />
+											</DataTemplate>
+										</ItemsControl.ItemTemplate>
+									</ItemsControl>
+								</StackPanel>
+							</Border>
+						</StackPanel>
+					</ScrollViewer>
+				</DockPanel>
+
+				<!-- ===== Progress ===== -->
+				<ScrollViewer IsVisible="{Binding IsProgressPage}" Padding="24,8,24,20" HorizontalScrollBarVisibility="Disabled">
+					<StackPanel Spacing="12">
+						<StackPanel Spacing="4">
+							<TextBlock Classes="section-title" Text="Progress" />
+							<TextBlock Classes="muted" Text="Flags edit WRAM at once; the game saves them on its next save, or use Sync WRAM → SRAM." />
+						</StackPanel>
+						<WrapPanel Orientation="Horizontal">
+							<Border Classes="tile">
+								<StackPanel Spacing="8">
+									<TextBlock Classes="eyebrow" Text="SAVE PROFILE" />
+									<ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Presets}" SelectedItem="{Binding SelectedPreset}">
+										<ComboBox.ItemTemplate>
+											<DataTemplate x:DataType="vm:OraclePresetOptionViewModel">
+												<TextBlock Text="{Binding Label}" ToolTip.Tip="{Binding Description}" />
+											</DataTemplate>
+										</ComboBox.ItemTemplate>
+									</ComboBox>
+									<Button Classes="gold" HorizontalAlignment="Left" Content="Apply profile" Click="OnApplyPresetClick" IsEnabled="{Binding !IsCommandInFlight}" />
+								</StackPanel>
+							</Border>
+							<Border Classes="tile">
+								<StackPanel Spacing="8">
+									<TextBlock Classes="eyebrow" Text="STORY FLAG" />
+									<ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding FlagOptions}" SelectedItem="{Binding SelectedFlag}">
+										<ComboBox.ItemTemplate>
+											<DataTemplate x:DataType="vm:OracleFlagOptionViewModel">
+												<TextBlock Text="{Binding Label}" />
+											</DataTemplate>
+										</ComboBox.ItemTemplate>
+									</ComboBox>
+									<StackPanel Orientation="Horizontal" Spacing="6">
+										<Button Classes="gold" Content="Set on" Click="OnSetFlagOnClick" IsEnabled="{Binding !IsCommandInFlight}" />
+										<Button Classes="soft" Content="Set off" Click="OnSetFlagOffClick" IsEnabled="{Binding !IsCommandInFlight}" />
+									</StackPanel>
+								</StackPanel>
+							</Border>
+							<Border Classes="tile">
+								<StackPanel Spacing="8">
+									<TextBlock Classes="eyebrow" Text="SAVE DATA" />
+									<TextBlock Classes="muted" Text="Full editor, or write the live save block ($7EF000-$7EF4FF) into the active SRAM slot." />
+									<StackPanel Orientation="Horizontal" Spacing="6">
+										<Button Classes="soft" Content="Open editor…" Click="OnOpenSaveDataEditorClick" />
+										<Button Classes="soft" Content="Sync WRAM → SRAM" Click="OnSyncSramClick" IsEnabled="{Binding !IsCommandInFlight}" />
+									</StackPanel>
+								</StackPanel>
+							</Border>
+						</WrapPanel>
+
+						<Border Classes="card">
+							<StackPanel Spacing="8">
+								<TextBlock Classes="eyebrow" Text="FLAG VALUES" />
+								<ItemsControl ItemsSource="{Binding Cheats.FlagChoices}">
+									<ItemsControl.ItemsPanel>
+										<ItemsPanelTemplate>
+											<WrapPanel Orientation="Horizontal" />
+										</ItemsPanelTemplate>
+									</ItemsControl.ItemsPanel>
+									<ItemsControl.ItemTemplate>
+										<DataTemplate x:DataType="vm:OracleCheatChoiceViewModel">
+											<Grid ColumnDefinitions="90,170" Margin="0,0,18,6">
+												<TextBlock Classes="field" Text="{Binding Label}" ToolTip.Tip="{Binding Tip}" />
+												<ComboBox Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding Choices}" SelectedItem="{Binding SelectedChoice}">
+													<ComboBox.ItemTemplate>
+														<DataTemplate x:DataType="vm:OracleCheatChoiceValueViewModel">
+															<TextBlock Text="{Binding Label}" />
+														</DataTemplate>
+													</ComboBox.ItemTemplate>
+												</ComboBox>
+											</Grid>
+										</DataTemplate>
+									</ItemsControl.ItemTemplate>
+								</ItemsControl>
+							</StackPanel>
+						</Border>
+
+						<ItemsControl ItemsSource="{Binding Cheats.FlagGroups}">
+							<ItemsControl.ItemTemplate>
+								<DataTemplate x:DataType="vm:OracleCheatFlagGroupViewModel">
+									<Border Classes="card" Margin="0,0,0,12">
+										<StackPanel Spacing="8">
+											<TextBlock Classes="eyebrow" Text="{Binding Title}" />
+											<ItemsControl ItemsSource="{Binding Toggles}">
+												<ItemsControl.ItemsPanel>
+													<ItemsPanelTemplate>
+														<WrapPanel Orientation="Horizontal" />
+													</ItemsPanelTemplate>
+												</ItemsControl.ItemsPanel>
+												<ItemsControl.ItemTemplate>
+													<DataTemplate x:DataType="vm:OracleCheatToggleViewModel">
+														<CheckBox Classes="toggle" Content="{Binding Label}" IsChecked="{Binding IsChecked}" ToolTip.Tip="{Binding Tip}" />
+													</DataTemplate>
+												</ItemsControl.ItemTemplate>
+											</ItemsControl>
+										</StackPanel>
+									</Border>
+								</DataTemplate>
+							</ItemsControl.ItemTemplate>
+						</ItemsControl>
+
+						<Expander Header="State details" HorizontalAlignment="Stretch">
+							<Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" Margin="0,4,0,0">
+								<TextBlock Grid.Row="0" Classes="field" Text="Mode" Margin="0,0,14,4" />
+								<TextBlock Grid.Row="0" Grid.Column="1" Classes="value" Text="{Binding ModeText}" />
+								<TextBlock Grid.Row="1" Classes="field" Text="Where" Margin="0,0,14,4" />
+								<TextBlock Grid.Row="1" Grid.Column="1" Classes="value" Text="{Binding WhereText}" ToolTip.Tip="{Binding WhereText}" />
+								<TextBlock Grid.Row="2" Classes="field" Text="Link" Margin="0,0,14,4" />
+								<TextBlock Grid.Row="2" Grid.Column="1" Classes="value" Text="{Binding LinkDetailText}" />
+								<TextBlock Grid.Row="3" Classes="field" Text="Stats" Margin="0,0,14,4" />
+								<TextBlock Grid.Row="3" Grid.Column="1" Classes="value" Text="{Binding StatsText}" />
+								<TextBlock Grid.Row="4" Classes="field" Text="Story" Margin="0,0,14,4" />
+								<TextBlock Grid.Row="4" Grid.Column="1" Classes="value" Text="{Binding StoryText}" />
+								<TextBlock Grid.Row="5" Classes="field" Text="ROM" Margin="0,0,14,4" />
+								<TextBlock Grid.Row="5" Grid.Column="1" Classes="value" Text="{Binding RomText}" ToolTip.Tip="{Binding RomText}" />
+								<TextBlock Grid.Row="6" Classes="field" Text="Flags" Margin="0,0,14,4" />
+								<TextBlock Grid.Row="6" Grid.Column="1" Classes="value" Text="{Binding BuildFlagsText}" TextWrapping="Wrap" ToolTip.Tip="{Binding BuildFlagsDetail}" />
+							</Grid>
+						</Expander>
+					</StackPanel>
+				</ScrollViewer>
+
+				<!-- ===== Capture ===== -->
+				<ScrollViewer IsVisible="{Binding IsCapturePage}" Padding="24,8,24,20" HorizontalScrollBarVisibility="Disabled">
+					<StackPanel Spacing="12" MaxWidth="720" HorizontalAlignment="Left">
+						<StackPanel Spacing="4">
+							<TextBlock Classes="section-title" Text="Capture this moment" />
+							<TextBlock Classes="muted" Text="Saves a savestate and screenshot to the Oracle state library, tagged for later triage." />
+						</StackPanel>
+						<Border Classes="card">
+							<StackPanel Spacing="10">
+								<StackPanel Spacing="4">
+									<TextBlock Classes="field" Text="Label" />
+									<TextBox Text="{Binding CaptureLabel}" Watermark="e.g. d6-room77-before-fight" />
+								</StackPanel>
+								<StackPanel Spacing="4">
+									<TextBlock Classes="field" Text="Tags" />
+									<TextBox Text="{Binding CaptureTags}" Watermark="comma separated: d6, rc-test" />
+								</StackPanel>
+								<StackPanel Spacing="4">
+									<TextBlock Classes="field" Text="Notes" />
+									<TextBox Text="{Binding CaptureNotes}" Watermark="optional" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="56" MaxHeight="110" />
+								</StackPanel>
+								<Button Classes="gold" HorizontalAlignment="Left" Click="OnCaptureStateClick" IsEnabled="{Binding !IsCommandInFlight}" AutomationProperties.Name="Save state + screenshot">
+									<StackPanel Orientation="Horizontal" Spacing="8">
+										<Path Data="{StaticResource IconCapture}" Fill="#1A1405" Width="16" Height="16" Stretch="Uniform" VerticalAlignment="Center" />
+										<TextBlock Text="Save state + screenshot" VerticalAlignment="Center" />
+									</StackPanel>
+								</Button>
+								<TextBlock Classes="muted" Text="{Binding LastCaptureText}" IsVisible="{Binding LastCaptureText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+							</StackPanel>
+						</Border>
+						<Border Classes="card">
+							<StackPanel Spacing="10">
+								<TextBlock Classes="eyebrow" Text="SHARED JUMPS &amp; FEEDBACK" />
+								<TextBlock Classes="muted mono" Text="{Binding PlayCatalogStatus}" FontSize="11" />
+								<Grid ColumnDefinitions="*,6,Auto,6,Auto">
+									<ComboBox Grid.Column="0" HorizontalAlignment="Stretch" ItemsSource="{Binding PlayJumps}" SelectedItem="{Binding SelectedPlayJump}">
+										<ComboBox.ItemTemplate>
+											<DataTemplate>
+												<TextBlock Text="{Binding Display}" TextTrimming="CharacterEllipsis" />
+											</DataTemplate>
+										</ComboBox.ItemTemplate>
+									</ComboBox>
+									<Button Grid.Column="2" Classes="soft" Content="Reload" Click="OnReloadPlayCatalogClick" />
+									<Button Grid.Column="4" Classes="gold" Content="Jump" Click="OnPlayJumpClick" />
+								</Grid>
+								<TextBox MinHeight="56" AcceptsReturn="True" TextWrapping="Wrap" Watermark="Note for this jump" Text="{Binding PlayNote}" />
+								<StackPanel Orientation="Horizontal" Spacing="6">
+									<Button Classes="soft" Content="Looks good" Click="OnPlayLooksGoodClick" />
+									<Button Classes="soft" Content="Needs changes" Click="OnPlayNeedsChangesClick" />
+									<Button Classes="soft" Content="Comment" Click="OnPlayCommentClick" />
+								</StackPanel>
+							</StackPanel>
+						</Border>
+					</StackPanel>
+				</ScrollViewer>
+
+				<!-- ===== Macros ===== -->
+				<DockPanel IsVisible="{Binding IsMacrosPage}" Margin="24,8,12,20">
+					<StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,12,14">
+						<TextBlock Classes="section-title" Text="Macro deck" />
+						<TextBlock Classes="muted" Text="{Binding MacroStatus}" />
+					</StackPanel>
+					<Border DockPanel.Dock="Bottom" Classes="card" Padding="12,10" Margin="0,12,12,0">
+						<Grid ColumnDefinitions="Auto,*,Auto">
+							<TextBlock Classes="field" Text="Profile" Margin="0,0,10,0" />
+							<TextBox Grid.Column="1" Text="{Binding MacroProfilePath}" Watermark="~/path/to/macros.json" />
+							<Button Grid.Column="2" Classes="soft" Content="Reload" Margin="8,0,0,0" Click="OnReloadMacrosClick" />
+						</Grid>
+					</Border>
+					<Panel>
+						<Border Classes="card" IsVisible="{Binding HasNoMacros}" VerticalAlignment="Top" Margin="0,0,12,0">
+							<StackPanel Spacing="4">
+								<TextBlock Classes="big" Text="No macros yet" />
+								<TextBlock Classes="muted" Text="Point the profile field at a macro JSON file and press Reload. Each macro becomes a one-click tile here." />
+							</StackPanel>
+						</Border>
+						<ScrollViewer IsVisible="{Binding HasMacros}">
+							<ItemsControl ItemsSource="{Binding MacroButtons}">
+								<ItemsControl.ItemsPanel>
+									<ItemsPanelTemplate>
+										<WrapPanel Orientation="Horizontal" />
+									</ItemsPanelTemplate>
+								</ItemsControl.ItemsPanel>
+								<ItemsControl.ItemTemplate>
+									<DataTemplate x:DataType="vm:OracleMacroButtonViewModel">
+										<Button Classes="macro" Classes.primary="{Binding IsPrimary}" Tag="{Binding Id}" Click="OnRunMacroClick" ToolTip.Tip="{Binding Id}">
+											<DockPanel>
+												<StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="6">
+													<Border Classes="pill" Padding="6,1" IsVisible="{Binding HasShortcut}">
+														<TextBlock Classes="mono" Text="{Binding Shortcut}" FontSize="10" Foreground="#8C96A0" />
+													</Border>
+													<TextBlock Text="PRIMARY" Classes="eyebrow" IsVisible="{Binding IsPrimary}" VerticalAlignment="Center" />
+												</StackPanel>
+												<TextBlock Text="{Binding Label}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="#F3EDD8" />
+											</DockPanel>
+										</Button>
+									</DataTemplate>
+								</ItemsControl.ItemTemplate>
+							</ItemsControl>
+						</ScrollViewer>
+					</Panel>
+				</DockPanel>
+
+				<!-- ===== Log ===== -->
+				<DockPanel IsVisible="{Binding IsLogPage}" Margin="24,8,24,20">
+					<Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,12">
+						<StackPanel Spacing="4">
+							<TextBlock Classes="section-title" Text="Session log" />
+							<TextBlock Classes="muted" Text="Newest first. Kept for this Mesen session (last 200 entries)." />
+						</StackPanel>
+						<StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Bottom">
+							<Button Classes="soft" Content="Copy" Click="OnCopyLogClick" />
+							<Button Classes="soft" Content="Save…" Click="OnSaveLogClick" />
+							<Button Classes="soft" Content="Clear" Click="OnClearLogClick" />
+						</StackPanel>
+					</Grid>
+					<Border Classes="card" Padding="0">
+						<Panel>
+							<TextBlock Classes="muted" Text="Nothing logged yet. Warps, edits, captures, and macros show up here." Margin="16" IsVisible="{Binding !HasLogEntries}" />
+							<ScrollViewer IsVisible="{Binding HasLogEntries}">
+								<ItemsControl ItemsSource="{Binding LogEntries}" Margin="0,6">
+									<ItemsControl.ItemTemplate>
+										<DataTemplate x:DataType="vm:OracleLogEntryViewModel">
+											<Grid ColumnDefinitions="64,46,Auto,*" Margin="14,5">
+												<TextBlock Classes="mono" Text="{Binding Time}" FontSize="11" Foreground="#6C7680" VerticalAlignment="Top" />
+												<Border Grid.Column="1" Classes="badge" Classes.ok="{Binding Success}" HorizontalAlignment="Left">
+													<TextBlock Text="{Binding Badge}" />
+												</Border>
+												<TextBlock Grid.Column="2" Text="{Binding Source}" FontSize="12" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Top" />
+												<SelectableTextBlock Grid.Column="3" Classes="mono" Text="{Binding Message}" FontSize="11" Foreground="#B9C0C7" TextWrapping="Wrap" />
+											</Grid>
+										</DataTemplate>
+									</ItemsControl.ItemTemplate>
+								</ItemsControl>
+							</ScrollViewer>
+						</Panel>
+					</Border>
+				</DockPanel>
+			</Panel>
+		</DockPanel>
+
+		<!-- ============ Status bar ============ -->
+		<Border Grid.Column="1" Grid.Row="1" Background="#0F1215" BorderBrush="#1F252C" BorderThickness="0,1,0,0" Padding="24,6">
+			<TextBlock Text="{Binding StatusLine}" FontSize="11" Foreground="#8C96A0" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding StatusLine}" />
+		</Border>
+	</Grid>
+</Window>

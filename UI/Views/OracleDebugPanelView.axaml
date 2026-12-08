@@ -47,7 +47,7 @@
 				<TextBlock Classes="dim" Text="{Binding StatusLine}" TextTrimming="CharacterEllipsis" MaxWidth="320" ToolTip.Tip="{Binding StatusLine}" />
 			</StackPanel>
 			<StackPanel Grid.Column="1" Orientation="Horizontal">
-				<Button Classes="strip" Content="{Binding ToolsButtonText}" Click="OnToggleExpandedClick" ToolTip.Tip="Show or hide the Oracle tools pane (Cmd/Ctrl+Shift+O)" />
+				<Button Classes="strip" Content="{Binding ToolsButtonText}" Click="OnToggleExpandedClick" ToolTip.Tip="Open or close the Oracle Tools window (Cmd/Ctrl+Shift+O)" />
 				<Button Classes="strip" Content="Hide" Click="OnToggleVisibilityClick" ToolTip.Tip="Hide the Oracle strip (Cmd/Ctrl+Shift+H shows it again)" />
 			</StackPanel>
 		</Grid>

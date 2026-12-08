@@ -1351,6 +1351,7 @@ namespace Mesen.ViewModels
 			};
 
 			OracleMenuItems = new List<object>() {
+				CreateOracleCommand(OperatingSystem.IsMacOS() ? "Oracle Tools...  (Cmd+Shift+O)" : "Oracle Tools...  (Ctrl+Shift+O)", () => OracleToolsWindow.Open(wnd)),
 				CreateOracleCommand("Control Center...", () => OpenOracleControlCenter(wnd)),
 				new ContextMenuSeparator(),
 				new MainMenuAction() {
