@@ -39,7 +39,6 @@ namespace Mesen.Windows
 		private ContentControl _audioPlayer;
 		private MainMenuView _mainMenu;
 		private Control _oracleDebugPanel;
-		private Control _oracleToolsPane;
 		private Control _romOfferBanner;
 		private (PixelPoint Position, Size ClientSize, WindowState State)? _liveLoadWindow;
 		private CommandLineHelper? _cmdLine;
@@ -130,7 +129,7 @@ namespace Mesen.Windows
 			_audioPlayer = this.GetControl<ContentControl>("AudioPlayer");
 			_mainMenu = this.GetControl<MainMenuView>("MainMenu");
 			_oracleDebugPanel = this.GetControl<Control>("OracleDebugPanel");
-			_oracleToolsPane = this.GetControl<Control>("OracleToolsPane");
+			OracleToolsWindow.FocusStateChanged += OracleToolsWindow_FocusStateChanged;
 			_romOfferBanner = this.GetControl<Control>("RomOfferBanner");
 			_model.OracleDebugPanel.VisibilityModeChanged += Chrome_VisibilityChanged;
 			_model.RomOffer.VisibilityChanged += Chrome_VisibilityChanged;
@@ -414,6 +413,7 @@ namespace Mesen.Windows
 
 		protected override void OnClosed(EventArgs e)
 		{
+			OracleToolsWindow.FocusStateChanged -= OracleToolsWindow_FocusStateChanged;
 			base.OnClosed(e);
 			_mouseManager.Dispose();
 		}
@@ -746,12 +746,11 @@ namespace Mesen.Windows
 				//When menu is set to auto-hide, don't count its height when calculating the window's final size
 				double menuHeight = ConfigManager.Config.Preferences.AutoHideMenu ? 0 : _mainMenu.Bounds.Height;
 				double oraclePanelHeight = _oracleDebugPanel.IsVisible ? _oracleDebugPanel.Bounds.Height : 0;
-				double oracleToolsWidth = _oracleToolsPane.IsVisible ? _oracleToolsPane.Bounds.Width : 0;
 				double romOfferHeight = _romOfferBanner.IsVisible ? _romOfferBanner.Bounds.Height : 0;
 
 				double width = Math.Max(MinWidth, Math.Round(screenSize.Height * aspectRatio) * scale);
 				double height = Math.Max(MinHeight, screenSize.Height * scale);
-				ClientSize = new Size(width + oracleToolsWidth, height + menuHeight + _audioPlayer.Bounds.Height + oraclePanelHeight + romOfferHeight);
+				ClientSize = new Size(width, height + menuHeight + _audioPlayer.Bounds.Height + oraclePanelHeight + romOfferHeight);
 				ResizeRenderer();
 			} else if(WindowState == WindowState.Maximized || WindowState == WindowState.FullScreen) {
 				_rendererSize = new Size(Math.Floor(screenSize.Width * scale), Math.Floor(screenSize.Height * scale));
@@ -800,7 +799,7 @@ namespace Mesen.Windows
 			}
 
 			//Keep the game at its current scale: grow or shrink the window around the
-			//status strip and tools pane instead of squeezing the renderer.
+			//status strip instead of squeezing the renderer.
 			double dpiScale = LayoutHelper.GetLayoutScale(this);
 			FrameInfo baseScreenSize = EmuApi.GetBaseScreenSize();
 			if(baseScreenSize.Height == 0 || _rendererPanel.Bounds.Height <= 0) {
@@ -1016,7 +1015,7 @@ namespace Mesen.Windows
 			}
 
 			if(toggleExpanded) {
-				_model.OracleDebugPanel.ToggleCollapsedExpanded();
+				OracleToolsWindow.Toggle(this);
 				e.Handled = true;
 				return true;
 			}
@@ -1063,13 +1062,25 @@ namespace Mesen.Windows
 			}
 		}
 
+		private void OracleToolsWindow_FocusStateChanged(object? sender, EventArgs e)
+		{
+			//Tools window focus decides InBackground/TextInputFocused; never touch the core once shutdown began.
+			Dispatcher.UIThread.Post(() => {
+				if(!IsShutdownPending) {
+					UpdateBackgroundFlag();
+				}
+			});
+		}
+
 		private void UpdateBackgroundFlag()
 		{
-			//A focused text box (e.g. in the Oracle tools pane) sets TextInputFocused so key
+			//A focused text box (e.g. in the Oracle Tools window) sets TextInputFocused so key
 			//presses reach the text box instead of the game without triggering background audio reduction.
-			bool textInputFocused = IsActive && IsTextInputFocused();
+			//The Oracle Tools window counts as foreground: using it should not duck or mute the game.
+			bool toolsActive = OracleToolsWindow.IsActiveToolsWindow;
+			bool textInputFocused = (IsActive && IsTextInputFocused()) || OracleToolsWindow.IsTextInputFocused;
 			_model.OracleDebugPanel.IsTextInputFocused = textInputFocused;
-			ConfigApi.SetEmulationFlag(EmulationFlags.InBackground, !IsActive);
+			ConfigApi.SetEmulationFlag(EmulationFlags.InBackground, !IsActive && !toolsActive);
 			ConfigApi.SetEmulationFlag(EmulationFlags.TextInputFocused, textInputFocused);
 		}
 
@@ -1088,7 +1099,7 @@ namespace Mesen.Windows
 
 			bool needPause = activeWindow == null && cfg.PauseWhenInBackground;
 			if(activeWindow != null) {
-				bool isConfigWindow = (activeWindow != this) && !DebugWindowManager.IsDebugWindow(activeWindow);
+				bool isConfigWindow = (activeWindow != this) && !DebugWindowManager.IsDebugWindow(activeWindow) && activeWindow is not OracleToolsWindow;
 				needPause |= cfg.PauseWhenInMenusAndConfig && !isConfigWindow && _mainMenu.MainMenu.IsOpen; //in main menu
 				needPause |= cfg.PauseWhenInMenusAndConfig && isConfigWindow; //in a window that's neither the main window nor a debug tool
 			}
