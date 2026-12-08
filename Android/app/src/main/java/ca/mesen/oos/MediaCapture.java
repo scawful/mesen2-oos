@@ -52,6 +52,11 @@ public final class MediaCapture {
         String statusJson();
         int readByte(int addr);
         String romPath();
+        /** oos-artifact/1 source.version / source.build / source.device and rom.build; null when unknown. */
+        default String appVersion() { return null; }
+        default String appBuild() { return null; }
+        default String deviceName() { return null; }
+        default String romBuild() { return null; }
     }
 
     public static final class BugSnapshotResult {
@@ -206,10 +211,30 @@ public final class MediaCapture {
                                                      String category, String note,
                                                      SnapshotHooks hooks, long epochMs,
                                                      PlaySession.Jump jump) {
+        return writeBugSnapshot(reportsDir, null, romName, category, note, hooks, epochMs, jump);
+    }
+
+    /**
+     * With an Oracle artifact root, the bundle goes to {@code <root>/bugs/<id>/} and gains an
+     * oos-artifact/1 {@code manifest.json} next to report.json (shared conventions §3.5). Without
+     * one it keeps the legacy {@code Captures/BugReports/bug_<rom>_<time>/} layout. The
+     * review-board feedback file stays in reportsDir either way.
+     */
+    public static BugSnapshotResult writeBugSnapshot(File reportsDir, File oracleRoot, String romName,
+                                                     String category, String note,
+                                                     SnapshotHooks hooks, long epochMs,
+                                                     PlaySession.Jump jump) {
         if (reportsDir == null || hooks == null) {
             return new BugSnapshotResult(false, null, null, null, null, null, null, "Capture hooks unavailable");
         }
-        File bundleDir = nextBundleDir(reportsDir, romName, epochMs);
+        File bundleDir = oracleRoot != null
+                ? OracleArtifacts.newArtifactDir(oracleRoot, "bug",
+                        category != null ? category : BUG_CATEGORIES[0], epochMs)
+                : nextBundleDir(reportsDir, romName, epochMs);
+        if (bundleDir == null) {
+            return new BugSnapshotResult(false, null, null, null, null, null, null,
+                    "Failed to create bug bundle folder under " + oracleRoot);
+        }
         if (!bundleDir.mkdirs() && !bundleDir.isDirectory()) {
             return new BugSnapshotResult(false, null, null, null, null, null, null,
                     "Failed to create bug bundle folder: " + bundleDir.getAbsolutePath());
@@ -339,6 +364,36 @@ public final class MediaCapture {
                     "Failed to write report.json: " + e.getMessage());
         }
 
+        String manifestNote = "";
+        if (oracleRoot != null) {
+            OracleArtifacts.Manifest m = new OracleArtifacts.Manifest(bundleDir.getName(), "bug", epochMs);
+            m.title = category;
+            m.category = category;
+            m.note = note;
+            m.sourceVersion = hooks.appVersion();
+            m.sourceBuild = hooks.appBuild();
+            m.sourceDevice = hooks.deviceName();
+            m.romFilename = romFile.isEmpty() ? null : romFile;
+            m.romSha1 = sha1;
+            m.romBuild = hooks.romBuild();
+            m.gameInt("module", mode).gameInt("submodule", sub);
+            if (indoor >= 0) m.game.put("indoors", indoor != 0);
+            if (indoor > 0) m.gameInt("room", room);
+            m.gameInt("area", area).gameInt("link_x", linkX).gameInt("link_y", linkY)
+                    .gameInt("health", health).gameInt("max_health", maxHealth).gameInt("game_state", gameState);
+            m.fileNames.add("state.mss");
+            m.fileNames.add("screenshot.png");
+            m.fileNames.add("replay.mp4");
+            m.fileNames.add("report.json");
+            if (!stateOk) m.warnings.add("state.mss was not captured");
+            if (!pngOk) m.warnings.add("screenshot.png was not captured");
+            try {
+                m.write(bundleDir);
+            } catch (IOException e) {
+                manifestNote = " manifest=" + e.getMessage();
+            }
+        }
+
         File feedbackFile = null;
         String feedbackNote = "";
         String noteText = note != null ? note.trim() : "";
@@ -353,19 +408,30 @@ public final class MediaCapture {
         }
 
         String summary = replayOk
-                ? String.format(Locale.US, "Saved %s (png=%s state=%s + replay.mp4)%s",
-                        bundleDir.getName(), pngOk ? "ok" : "no", stateOk ? "ok" : "no", feedbackNote)
-                : String.format(Locale.US, "Saved %s (png=%s state=%s)%s",
-                        bundleDir.getName(), pngOk ? "ok" : "no", stateOk ? "ok" : "no", feedbackNote);
+                ? String.format(Locale.US, "Saved %s (png=%s state=%s + replay.mp4)%s%s",
+                        bundleDir.getName(), pngOk ? "ok" : "no", stateOk ? "ok" : "no", feedbackNote, manifestNote)
+                : String.format(Locale.US, "Saved %s (png=%s state=%s)%s%s",
+                        bundleDir.getName(), pngOk ? "ok" : "no", stateOk ? "ok" : "no", feedbackNote, manifestNote);
         return new BugSnapshotResult(true, bundleDir, pngOk ? pngFile : null,
                 stateOk ? stateFile : null, replayOk ? replayFile : null, reportFile, feedbackFile, summary);
     }
 
     public static List<CaptureItem> listRecent(File capturesRoot, int limit) {
-        if (capturesRoot == null || !capturesRoot.isDirectory() || limit <= 0) {
+        return listRecent(capturesRoot, null, limit);
+    }
+
+    /** Recent captures from the legacy Captures/ tree plus Oracle/bugs (oos-artifact/1) when given. */
+    public static List<CaptureItem> listRecent(File capturesRoot, File oracleRoot, int limit) {
+        boolean legacy = capturesRoot != null && capturesRoot.isDirectory();
+        boolean oracle = oracleRoot != null && oracleRoot.isDirectory();
+        if ((!legacy && !oracle) || limit <= 0) {
             return Collections.emptyList();
         }
         List<CaptureItem> items = new ArrayList<>();
+        if (oracle) addBugBundles(items, new File(oracleRoot, "bugs"));
+        if (!legacy) {
+            return sortAndLimit(items, limit);
+        }
 
         File ssDir = new File(capturesRoot, "Screenshots");
         File[] ssFiles = ssDir.listFiles();
@@ -390,7 +456,11 @@ public final class MediaCapture {
             }
         }
 
-        File bugDir = new File(capturesRoot, "BugReports");
+        addBugBundles(items, new File(capturesRoot, "BugReports"));
+        return sortAndLimit(items, limit);
+    }
+
+    private static void addBugBundles(List<CaptureItem> items, File bugDir) {
         File[] bugDirs = bugDir.listFiles();
         if (bugDirs != null) {
             for (File dir : bugDirs) {
@@ -416,7 +486,9 @@ public final class MediaCapture {
                         dir.getName(), detail, mod, totalBytes));
             }
         }
+    }
 
+    private static List<CaptureItem> sortAndLimit(List<CaptureItem> items, int limit) {
         items.sort(new Comparator<CaptureItem>() {
             @Override
             public int compare(CaptureItem a, CaptureItem b) {

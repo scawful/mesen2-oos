@@ -15,6 +15,10 @@ namespace Mesen.Utilities
 		public string Label { get; set; } = "";
 		public long CreatedAt { get; set; }
 		public List<string> Tags { get; set; } = new();
+		/// <summary>metadata.rom_sha1: the restore compatibility key (empty for entries captured before it existed).</summary>
+		public string RomSha1 { get; set; } = "";
+		/// <summary>The .png beside the state, loaded by the library window.</summary>
+		public Avalonia.Media.Imaging.Bitmap? Thumbnail { get; set; }
 
 		public string CreatedAtDisplay
 		{
@@ -133,7 +137,9 @@ namespace Mesen.Utilities
 							Id = GetString(item, "id") ?? "",
 							Path = GetString(item, "path") ?? "",
 							Label = GetString(item, "label") ?? "",
-							CreatedAt = item.TryGetProperty("created_at", out JsonElement ts) && ts.TryGetInt64(out long created) ? created : 0
+							CreatedAt = item.TryGetProperty("created_at", out JsonElement ts) && ts.TryGetInt64(out long created) ? created : 0,
+							RomSha1 = (item.TryGetProperty("rom_sha1", out JsonElement top) && top.ValueKind == JsonValueKind.String ? top.GetString()
+								: item.TryGetProperty("metadata", out JsonElement meta) && meta.ValueKind == JsonValueKind.Object ? GetString(meta, "rom_sha1") : null) ?? ""
 						};
 						if(item.TryGetProperty("tags", out JsonElement tagsElem) && tagsElem.ValueKind == JsonValueKind.Array) {
 							foreach(JsonElement tag in tagsElem.EnumerateArray()) {

@@ -301,8 +301,9 @@ namespace Mesen.ViewModels
 		public string ConfirmCheckpointText()
 		{
 			OracleCheckpointOptionViewModel? cp = SelectedCheckpoint;
-			int slot = OraclePanelBridge.CanReadState() ? OracleCheats.GetActiveSaveSlot() : 1;
-			return $"Jump to '{cp?.Label}'?\n\nThis overwrites story flags and items in WRAM and in save file {slot} (SRAM main + mirror). "
+			int? slot = OraclePanelBridge.CanReadState() ? OracleCheats.GetActiveSaveSlot() : null;
+			string target = slot is int s ? $"save file {s}" : "the active save file (none is selected yet, so the jump will refuse)";
+			return $"Jump to '{cp?.Label}'?\n\nThis overwrites story flags and items in WRAM and in {target} (SRAM main + mirror). "
 				+ "Other save files are not touched. Save a state first if you want to come back.";
 		}
 
@@ -313,8 +314,9 @@ namespace Mesen.ViewModels
 				CheckpointHint = DataStatus;
 				return;
 			}
-			int slot = OraclePanelBridge.CanReadState() ? OracleCheats.GetActiveSaveSlot() : 1;
-			CheckpointHint = cp.IsTodo ? cp.Notes : $"Writes WRAM + save file {slot}. {cp.Notes}";
+			int? slot = OraclePanelBridge.CanReadState() ? OracleCheats.GetActiveSaveSlot() : null;
+			string target = slot is int s ? $"save file {s}" : "the active save file";
+			CheckpointHint = cp.IsTodo ? cp.Notes : $"Writes WRAM + {target}. {cp.Notes}";
 		}
 
 		private void FilterWarps()

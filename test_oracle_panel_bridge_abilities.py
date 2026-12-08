@@ -15,6 +15,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BRIDGE = ROOT / "UI" / "Utilities" / "OraclePanelBridge.cs"
+SHARED = ROOT / "UI" / "Utilities" / "OracleSharedData.cs"  # slot rule, checksum, save-field engine
+SNAPSHOT = ROOT / "Android" / "app" / "src" / "main" / "assets" / "oracle"
+SWIM = 0x02  # AbilityFlags lrtu pbsh (Core/sram.asm): Flippers set Swim via save_fields.json "also"
 
 BOOTS = 0x7EF355
 ABILITY = 0x7EF379
@@ -33,6 +36,7 @@ CSPROJ = """<Project Sdk="Microsoft.NET.Sdk">
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="{bridge}" />
+    <Compile Include="{shared}" />
   </ItemGroup>
 </Project>
 """
@@ -231,7 +235,8 @@ SCENARIOS = [
     scenario("grant_preserves_all_bits", 0xFB, [("boots", 1)]),
     scenario("remove_preserves_all_bits", 0xFF, [("boots", 0)], boots=1),
     scenario("unrelated_items_with_run", 0xFC, [("flippers", 0), ("sword", 1), ("rupees", 500)], boots=1),
-    scenario("unrelated_items_without_run", 0xF8, [("flippers", 1), ("moonpearl", 1)]),
+    scenario("unrelated_items_without_run", 0xF8, [("moonpearl", 1), ("sword", 2)]),
+    scenario("flippers_set_swim", 0xF8, [("flippers", 1)]),
     scenario("preset_all_items", 0xF8, preset="all_items"),
     scenario("preset_early_game", 0xF8, preset="early_game"),
     scenario("preset_dungeon_ready_no_boots", 0xFC, preset="dungeon_ready", boots=1),
@@ -267,10 +272,12 @@ class OraclePanelBridgeBootsAbilityTest(unittest.TestCase):
     def setUpClass(cls):
         with tempfile.TemporaryDirectory(prefix="oracle_bridge_test_") as tmp:
             work = Path(tmp)
-            (work / "BridgeHarness.csproj").write_text(CSPROJ.format(tfm=_installed_tfm(), bridge=BRIDGE))
+            (work / "BridgeHarness.csproj").write_text(CSPROJ.format(tfm=_installed_tfm(), bridge=BRIDGE, shared=SHARED))
             (work / "Stubs.cs").write_text(STUBS)
             (work / "Driver.cs").write_text(DRIVER)
-            env = dict(os.environ, DOTNET_NOLOGO="1", DOTNET_CLI_TELEMETRY_OPTOUT="1")
+            # Pin the shared save-field companions to this repo's snapshot so results do not depend on
+            # which Oracle checkout the machine resolves (docs/oracle_shared_conventions.md §3.2).
+            env = dict(os.environ, DOTNET_NOLOGO="1", DOTNET_CLI_TELEMETRY_OPTOUT="1", OOS_DEBUG_DATA=str(SNAPSHOT))
             proc = subprocess.run(
                 ["dotnet", "run", "--project", str(work), "-v", "q"],
                 input=json.dumps(SCENARIOS), capture_output=True, text=True, env=env, timeout=600,
@@ -302,18 +309,22 @@ class OraclePanelBridgeBootsAbilityTest(unittest.TestCase):
             self.assertEqual(r["Ability"], ability, name)
             self.assertEqual(r["AbilityDomains"], [], name)
 
+    def test_flippers_set_swim_through_shared_companion(self):
+        self.assertState("flippers_set_swim", 0, 0xF8 | SWIM)
+
     def test_presets_granting_boots_set_run(self):
-        self.assertState("preset_all_items", 1, 0xFC)
+        # all_items also grants Flippers, so Swim is set too; early_game has no Flippers.
+        self.assertState("preset_all_items", 1, 0xFC | SWIM)
         self.assertState("preset_early_game", 1, 0xFC)
 
     def test_preset_without_boots_key_leaves_boots_and_run(self):
-        self.assertState("preset_dungeon_ready_no_boots", 1, 0xFC)
+        self.assertState("preset_dungeon_ready_no_boots", 1, 0xFC | SWIM)
 
     def test_clear_progress_clears_run(self):
         self.assertState("preset_clear_progress", 0, 0xF8)
 
     def test_manual_updates_apply_after_preset(self):
-        self.assertState("all_items_then_manual_off", 0, 0xF8)
+        self.assertState("all_items_then_manual_off", 0, 0xF8 | SWIM)
         self.assertState("clear_progress_then_manual_on", 1, 0xFC)
 
     def test_last_manual_boots_update_wins(self):

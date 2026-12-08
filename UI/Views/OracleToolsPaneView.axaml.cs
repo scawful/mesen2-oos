@@ -130,7 +130,7 @@ namespace Mesen.Views
 					return;
 				}
 			}
-			ViewModel.ExecutePlayJump();
+			await ViewModel.ExecutePlayJumpAsync();
 		}
 
 		private void OnReloadPlayCatalogClick(object? sender, RoutedEventArgs e)

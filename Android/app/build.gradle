@@ -111,16 +111,29 @@ android {
     }
 }
 
-def oracleDebugCandidates = [
+// Shared data-directory rule (docs/oracle_shared_conventions.md §3.2): OOS_DEBUG_DATA, then
+// OOS_ROOT / ORACLE_OF_SECRETS_ROOT / MESEN2_PROJECT_ROOT + Data/debug, then sibling checkouts.
+def oracleEnvDirs = []
+if (System.getenv("OOS_DEBUG_DATA")) oracleEnvDirs << new File(System.getenv("OOS_DEBUG_DATA"))
+["OOS_ROOT", "ORACLE_OF_SECRETS_ROOT", "MESEN2_PROJECT_ROOT"].each { name ->
+    if (System.getenv(name)) oracleEnvDirs << new File(System.getenv(name), "Data/debug")
+}
+def oracleDebugCandidates = oracleEnvDirs + [
         rootProject.file("../../oracle-of-secrets/Data/debug"),
         rootProject.file("../../../oracle-of-secrets/Data/debug"),
         new File(System.getProperty("user.home"), "src/hobby/oracle-of-secrets/Data/debug"),
 ]
 def oracleDebugDir = oracleDebugCandidates.find { it.isDirectory() } ?: oracleDebugCandidates[0]
+def oracleSharedFiles = ["checkpoints.json", "warps.json", "save_state_library.json", "presets.json", "save_fields.json"]
 tasks.register("syncOracleData", Copy) {
-    onlyIf { oracleDebugDir.isDirectory() }
+    // A checkout that predates save_fields.json would downgrade the committed snapshot; skip it.
+    onlyIf {
+        def missing = oracleSharedFiles.findAll { !new File(oracleDebugDir, it).isFile() }
+        if (missing) logger.warn("syncOracleData: ${oracleDebugDir} lacks ${missing}; keeping the committed assets")
+        return !missing
+    }
     from(oracleDebugDir) {
-        include "checkpoints.json", "warps.json", "save_state_library.json"
+        include oracleSharedFiles
     }
     into file("src/main/assets/oracle")
 }

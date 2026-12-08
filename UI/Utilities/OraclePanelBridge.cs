@@ -2,6 +2,7 @@ using Mesen.Interop;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -505,11 +506,57 @@ namespace Mesen.Utilities
 
 		public static IReadOnlyList<OraclePanelPreset> GetPresets()
 		{
-			return Presets.Select(preset => new OraclePanelPreset() {
+			List<OraclePanelPreset> list = Presets.Select(preset => new OraclePanelPreset() {
 				Id = preset.Id,
 				Label = preset.Label,
 				Description = preset.Description
 			}).ToList();
+			// In-place presets shared with Android and tools (Data/debug/presets.json).
+			foreach((string id, string label, string notes) in SharedInPlacePresets()) {
+				if(list.All(p => p.Id != id)) {
+					list.Add(new OraclePanelPreset() { Id = id, Label = label, Description = notes });
+				}
+			}
+			return list;
+		}
+
+		private static List<(string Id, string Label, string Notes)> SharedInPlacePresets()
+		{
+			List<(string, string, string)> list = new();
+			try {
+				using System.Text.Json.JsonDocument doc = OracleSharedData.Load("presets.json");
+				foreach(System.Text.Json.JsonElement p in doc.RootElement.GetProperty("presets").EnumerateArray()) {
+					if(p.TryGetProperty("in_place", out System.Text.Json.JsonElement ip) && ip.ValueKind == System.Text.Json.JsonValueKind.True) {
+						list.Add((p.GetProperty("id").GetString() ?? "", p.TryGetProperty("label", out var l) ? l.GetString() ?? "" : "",
+							p.TryGetProperty("notes", out var n) ? n.GetString() ?? "" : ""));
+					}
+				}
+			} catch(Exception) {
+				// Shared presets are optional here; the built-in presets still work.
+			}
+			return list;
+		}
+
+		/// <summary>Fold and write an in-place preset from presets.json (one op per write, modes set|max|or).
+		/// Returns the number of bytes written, or null when the preset is missing or not in-place.</summary>
+		private static int? ApplySharedPreset(string presetId)
+		{
+			using System.Text.Json.JsonDocument doc = OracleSharedData.Load("presets.json");
+			foreach(System.Text.Json.JsonElement p in doc.RootElement.GetProperty("presets").EnumerateArray()) {
+				if(p.GetProperty("id").GetString() != presetId) {
+					continue;
+				}
+				if(!p.TryGetProperty("in_place", out System.Text.Json.JsonElement ip) || ip.ValueKind != System.Text.Json.JsonValueKind.True) {
+					return null;
+				}
+				List<OracleWrite> writes = p.GetProperty("writes").EnumerateArray().Select(w => OracleSharedData.ParseWrite(w, allowMode: true)).ToList();
+				List<KeyValuePair<uint, int>> folded = OracleSharedData.Fold(writes, address => ReadByte(address));
+				foreach(KeyValuePair<uint, int> entry in folded) {
+					WriteByte(entry.Key, entry.Value);
+				}
+				return folded.Count;
+			}
+			return null;
 		}
 
 		public static IReadOnlyList<OraclePanelToggleOption> GetFlagDefinitions()
@@ -602,10 +649,15 @@ namespace Mesen.Utilities
 			if(!string.IsNullOrWhiteSpace(presetId)) {
 				PresetDef? preset = Presets.FirstOrDefault(p => p.Id == presetId);
 				if(preset == null) {
-					return null;
+					int? shared = ApplySharedPreset(presetId!);
+					if(shared == null) {
+						return null;
+					}
+					changedItems += shared.Value;
+				} else {
+					changedItems += ApplyItemValues(preset.Items.Select(entry => new OraclePanelValueUpdate() { Key = entry.Key, Value = entry.Value }).ToList(), preserveInventory: preset.Id == "all_items");
+					changedFlags += ApplyFlagValues(preset.Flags.Select(entry => new OraclePanelValueUpdate() { Key = entry.Key, Value = entry.Value }).ToList());
 				}
-				changedItems += ApplyItemValues(preset.Items.Select(entry => new OraclePanelValueUpdate() { Key = entry.Key, Value = entry.Value }).ToList(), preserveInventory: preset.Id == "all_items");
-				changedFlags += ApplyFlagValues(preset.Flags.Select(entry => new OraclePanelValueUpdate() { Key = entry.Key, Value = entry.Value }).ToList());
 			}
 
 			changedItems += ApplyItemValues(items);
@@ -739,6 +791,7 @@ namespace Mesen.Utilities
 				}
 
 				WriteValue(address, value, update.Key.Equals("rupees", StringComparison.OrdinalIgnoreCase));
+				RunSharedCompanions(address, value);
 				// Dashing gates on AbilityFlags Run ($079C32), not the Boots byte, so the editor keeps them paired.
 				if(address == BootsAddr) {
 					byte ability = ReadByte(AbilityFlagsAddr);
@@ -764,9 +817,7 @@ namespace Mesen.Utilities
 			int changed = 0;
 			foreach(OraclePanelValueUpdate update in updates) {
 				if(FlagBitIndex.TryGetValue(update.Key, out FlagBitDef? bitDef)) {
-					byte current = ReadByte(bitDef.Address);
-					byte next = update.Value != 0 ? (byte)(current | bitDef.Mask) : (byte)(current & ~bitDef.Mask);
-					WriteByte(bitDef.Address, next);
+					WriteFlagBit(bitDef.Address, bitDef.Mask, update.Value != 0);
 					changed++;
 					continue;
 				}
@@ -851,13 +902,17 @@ namespace Mesen.Utilities
 			return changed;
 		}
 
+		/// <summary>Stamp the checksum and copy WRAM $7EF000 to the active slot (main + mirror).
+		/// Returns null without writing anything when $701FFE is not 2/4/6.</summary>
 		internal static int? SyncWramSaveToSram()
 		{
+			if(ResolveActiveSaveSlot() is not int slot) {
+				return null;
+			}
 			byte[] saveBlock = DebugApi.GetMemoryValues(MemoryType.SnesWorkRam, 0xF000, 0xF4FF);
 			ApplyInverseChecksum(saveBlock);
 			DebugApi.SetMemoryValues(MemoryType.SnesWorkRam, 0xF000, saveBlock, saveBlock.Length);
 
-			int slot = ResolveActiveSaveSlot();
 			int mainBase = slot switch {
 				1 => 0x0000,
 				2 => 0x0500,
@@ -873,30 +928,71 @@ namespace Mesen.Utilities
 
 		private static void ApplyInverseChecksum(byte[] saveBlock)
 		{
-			UInt16 sum = 0;
-			for(int offset = 0; offset < 0x4FE; offset += 2) {
-				UInt16 word = (UInt16)(saveBlock[offset] | (saveBlock[offset + 1] << 8));
-				sum = (UInt16)((sum + word) & 0xFFFF);
-			}
-
-			UInt16 inverse = (UInt16)((0x5A5A - sum) & 0xFFFF);
+			UInt16 inverse = (UInt16)OracleSharedData.ChecksumFixup(saveBlock);
 			saveBlock[0x4FE] = (byte)(inverse & 0xFF);
 			saveBlock[0x4FF] = (byte)(inverse >> 8);
 		}
 
-		private static int ResolveActiveSaveSlot()
+		// ------------------------------------------------------------ shared save fields
+
+		private sealed class LiveMemory : IOracleMemory
 		{
-			int raw = ReadWord(ActiveSaveSlotAddr);
-			if(raw == 2 || raw == 4 || raw == 6) {
-				return raw / 2;
+			public int ReadByte(uint address) => OraclePanelBridge.ReadByte(address);
+			public void WriteByte(uint address, int value) => OraclePanelBridge.WriteByte(address, value);
+		}
+
+		private static readonly LiveMemory Live = new();
+		private static OracleSaveFields? _sharedFields;
+		private static string _sharedFieldsKey = "";
+
+		/// <summary>Data/debug/save_fields.json (reloaded when it changes), or null when unavailable.</summary>
+		internal static OracleSaveFields? SharedSaveFields()
+		{
+			string? dir = OracleSharedData.DebugDataDir();
+			string path = dir == null ? "" : Path.Combine(dir, "save_fields.json");
+			if(path.Length == 0 || !File.Exists(path)) {
+				return null;
 			}
-			if(raw == 0) {
-				return 1;
+			string key = path + "|" + File.GetLastWriteTimeUtc(path).Ticks;
+			if(key != _sharedFieldsKey) {
+				try {
+					_sharedFields = OracleSaveFields.Load(dir);
+				} catch(Exception) {
+					_sharedFields = null;
+				}
+				_sharedFieldsKey = key;
 			}
-			if(raw >= 0 && raw <= 2) {
-				return raw + 1;
+			return _sharedFields;
+		}
+
+		/// <summary>Set or clear one flag bit; when save_fields.json defines it, its companion writes run too
+		/// (SongBits Active, Sky Soaring token, Sword slot owned bit).</summary>
+		internal static void WriteFlagBit(uint address, byte mask, bool on)
+		{
+			OracleSaveFields? shared = SharedSaveFields();
+			OracleSaveField? field = shared?.FindByAddress(address, mask);
+			if(field != null) {
+				shared!.Edit(field, Live, flag: on);
+				return;
 			}
-			return 1;
+			byte current = ReadByte(address);
+			WriteByte(address, on ? current | mask : current & ~mask);
+		}
+
+		/// <summary>Run the shared companion writes for a whole-byte field that was just written.</summary>
+		internal static void RunSharedCompanions(uint address, int value)
+		{
+			OracleSaveFields? shared = SharedSaveFields();
+			OracleSaveField? field = shared?.FindByAddress(address);
+			if(field != null && field.Also.Count > 0 && field.Toggle == null && value >= 0 && value <= field.Max) {
+				shared!.Edit(field, Live, value: value);
+			}
+		}
+
+		/// <summary>$701FFE 2/4/6 map to slots 1/2/3; anything else is refused (null), never guessed.</summary>
+		private static int? ResolveActiveSaveSlot()
+		{
+			return OracleSharedData.ActiveSlot(ReadWord(ActiveSaveSlotAddr));
 		}
 
 		private static List<OraclePanelChoiceValue> ChoiceList(params (int Value, string Label)[] choices)

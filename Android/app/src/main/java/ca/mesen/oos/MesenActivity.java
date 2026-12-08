@@ -315,6 +315,10 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
                 warpsJson);
         mFeatureStates = PlaySession.savestateJumps(
                 readAssetText("oracle/save_state_library.json"));
+        String fieldsProblem = Inventory.installJson(readAssetText(SaveFields.ASSET));
+        if (fieldsProblem != null) {
+            Log.w("MesenOOS", fieldsProblem);
+        }
         mPreviewAssets = listAssetNames("oracle/previews");
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         mKeepHud = prefs.getBoolean(PREF_HUD, false);
@@ -876,7 +880,20 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
 
     @Override
     public List<MediaCapture.CaptureItem> recentCaptures() {
-        return MediaCapture.listRecent(capturesDir(), 24);
+        return MediaCapture.listRecent(capturesDir(), oracleArtifactRoot(), 24);
+    }
+
+    private android.content.pm.PackageInfo packageInfo() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** oos-artifact/1 root: <external files>/Oracle (shared conventions §3.5). */
+    private File oracleArtifactRoot() {
+        return OracleArtifacts.root(getExternalFilesDir(null), getFilesDir());
     }
 
     @Override
@@ -1100,6 +1117,7 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
             File reports = MediaCapture.reportsDir(capturesDir());
             MediaCapture.BugSnapshotResult res = MediaCapture.writeBugSnapshot(
                     reports,
+                    oracleArtifactRoot(),
                     romDisplayName(),
                     category,
                     "",
@@ -1133,6 +1151,30 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
                         @Override
                         public String romPath() {
                             return currentRomPath();
+                        }
+
+                        @Override
+                        public String appVersion() {
+                            android.content.pm.PackageInfo info = packageInfo();
+                            return info == null ? null : info.versionName;
+                        }
+
+                        @Override
+                        @SuppressWarnings("deprecation")
+                        public String appBuild() {
+                            android.content.pm.PackageInfo info = packageInfo();
+                            return info == null ? null : String.valueOf(info.versionCode);
+                        }
+
+                        @Override
+                        public String deviceName() {
+                            return Build.DEVICE;
+                        }
+
+                        @Override
+                        public String romBuild() {
+                            String path = currentRomPath();
+                            return path == null ? null : RomLibrary.buildId(new File(path));
                         }
                     },
                     System.currentTimeMillis(),
@@ -1252,6 +1294,7 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
 
     @Override
     public int activeSaveSlot() {
+        // -1 when $701FFE names no slot (no file loaded): SRAM writes refuse, the UI says so.
         return mNativeReady && !mDestroyed ? Progression.activeSlot(Progression.LIVE) : 1;
     }
 

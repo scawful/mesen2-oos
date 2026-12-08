@@ -82,9 +82,11 @@ public final class CheckpointData {
         final int viaRoom;
         final int primeEntrance;
         final int room;
+        /** location.room: dungeon room to fall into after the entrance, or -1. */
+        final int fallRoom;
 
         LocationPlan(Progression.Kind kind, int target, boolean cacheExit,
-                     int area, int viaRoom, int primeEntrance, int room) {
+                     int area, int viaRoom, int primeEntrance, int room, int fallRoom) {
             this.kind = kind;
             this.target = target;
             this.cacheExit = cacheExit;
@@ -92,6 +94,7 @@ public final class CheckpointData {
             this.viaRoom = viaRoom;
             this.primeEntrance = primeEntrance;
             this.room = room;
+            this.fallRoom = fallRoom;
         }
     }
 
@@ -124,12 +127,20 @@ public final class CheckpointData {
                     : (present(e.get("area")) ? hex(e.get("area")) : -1);
             int via = ca != null ? hex(ca.get("via_room")) : -1;
             int room = present(e.get("room")) ? hex(e.get("room")) : -1;
-            return new LocationPlan(Progression.Kind.ENTRANCE, eid, cache, area, via, -1, room);
+            int fall = present(loc.get("room")) ? hex(loc.get("room")) : -1;
+            if (fall > Progression.MAX_ROOM_ID) {
+                throw new IllegalArgumentException("location.room " + loc.get("room") + " is out of range");
+            }
+            return new LocationPlan(Progression.Kind.ENTRANCE, eid, cache, area, via, -1, room, fall);
+        }
+        if (present(loc.get("room"))) {
+            // Same rule as desktop OracleCheats: a fall needs an entrance into the same dungeon.
+            throw new IllegalArgumentException("location.room needs an entrance into the same dungeon");
         }
         Map<String, Object> a = areas.get(hex(loc.get("area")));
         int target = hex(a.get("area"));
         return new LocationPlan(Progression.Kind.AREA, target, false, target,
-                hex(a.get("via_room")), prime(entrances, a), -1);
+                hex(a.get("via_room")), prime(entrances, a), -1, -1);
     }
 
     private static CheckpointData build(Map<String, Object> cps, Map<String, Object> warps) {
@@ -188,7 +199,7 @@ public final class CheckpointData {
                     id, MiniJson.string(c.get("label"), id),
                     beat instanceof Number ? ((Number) beat).intValue() : 0,
                     plan.kind, plan.target, plan.cacheExit, plan.area, plan.viaRoom, plan.primeEntrance, plan.room,
-                    mods, expRoom, expArea, chainIds, packed));
+                    mods, expRoom, expArea, chainIds, packed, plan.fallRoom));
         }
         List<Progression.Checkpoint> entranceWarps = new ArrayList<>();
         for (Object obj : entrances) {
@@ -255,18 +266,23 @@ public final class CheckpointData {
         return chain;
     }
 
-    /** {addr, op, operand}: op 0 = value, 1 = set_bits, 2 = clear_bits. */
+    /**
+     * {addr, op, operand}: op 0 = value, 1 = set_bits, 2 = clear_bits. Exactly one op per write,
+     * a one-byte operand and a WRAM address (shared conventions §3.4, SaveFields.validateWrite).
+     */
     static int[] writeOp(Map<String, Object> w) {
-        int addr = hex(w.get("addr"));
-        // Most writes are in the $7EF000 save block; a few reset live WRAM.
-        if (addr < 0x7E0000 || addr > 0x7FFFFF) {
-            throw new IllegalArgumentException("write " + w.get("addr") + " is outside WRAM");
-        }
-        String[] keys = {"value", "set_bits", "clear_bits"};
-        for (int op = 0; op < keys.length; op++) {
-            if (w.containsKey(keys[op])) return new int[]{addr, op, hex(w.get(keys[op])) & 0xFF};
-        }
-        throw new IllegalArgumentException("write " + w.get("addr") + " has no value/set_bits/clear_bits");
+        return writeOp(w, false);
+    }
+
+    /**
+     * Preset writes may also carry mode "max" (op 3: value only if higher) or "or" (same as set_bits).
+     */
+    static int[] writeOp(Map<String, Object> w, boolean allowMode) {
+        int[] v = SaveFields.validateWrite(w, allowMode);
+        int op = v[1];
+        if (op == SaveFields.OP_VALUE && v[3] == 1) op = 3;
+        else if (op == SaveFields.OP_VALUE && v[3] == 2) op = SaveFields.OP_SET_BITS;
+        return new int[]{v[0], op, v[2]};
     }
 
     private static Map<String, Object> entrance(List<Object> entrances, int eid) {

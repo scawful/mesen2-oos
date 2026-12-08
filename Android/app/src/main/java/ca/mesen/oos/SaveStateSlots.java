@@ -104,6 +104,41 @@ final class SaveStateSlots {
         return tmp.renameTo(target) || (target.delete() && tmp.renameTo(target));
     }
 
+    /**
+     * Writes the {@code .label} sidecar desktop reads (SaveStateLabelStore): one trimmed line;
+     * an empty label deletes it so an overwritten slot never keeps a stale name.
+     */
+    static boolean writeLabel(File state, String label) {
+        if (state == null) {
+            return false;
+        }
+        File target = new File(state.getPath() + LABEL_SUFFIX);
+        String clean = label == null ? "" : label.trim().replace('\n', ' ').replace('\r', ' ');
+        if (clean.isEmpty()) {
+            return !target.exists() || target.delete();
+        }
+        File tmp = new File(state.getPath() + LABEL_SUFFIX + ".tmp");
+        try (OutputStream out = new FileOutputStream(tmp)) {
+            out.write(clean.getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            tmp.delete();
+            return false;
+        }
+        return tmp.renameTo(target) || (target.delete() && tmp.renameTo(target));
+    }
+
+    /** Where Link was when the state was saved: "Room $0088" indoors, "Area $1E · name" outdoors. */
+    static String locationLabel(int indoors, int room, int area, String areaName) {
+        if (indoors > 0 && room >= 0) {
+            return String.format(Locale.US, "Room $%04X", room);
+        }
+        if (area < 0) {
+            return "";
+        }
+        String base = String.format(Locale.US, "Area $%02X", area);
+        return areaName == null || areaName.isEmpty() ? base : base + " · " + areaName;
+    }
+
     /** Deletes the state and its .label/.build sidecars. */
     static boolean delete(File state) {
         if (state == null) {

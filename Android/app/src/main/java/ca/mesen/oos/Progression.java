@@ -36,13 +36,23 @@ public final class Progression {
         final int expectRoom;
         final int expectArea;
         final String[] chain;
-        /** Triples: addr, op (0 value, 1 set_bits, 2 clear_bits), operand. */
+        /** Triples: addr, op (0 value, 1 set_bits, 2 clear_bits, 3 value-if-higher), operand. */
         final int[] writes;
+        /** ENTRANCE only: location.room, a dungeon room to fall into after the entrance; -1 if none. */
+        final int fallRoom;
 
         Checkpoint(String id, String label, int beat, Kind kind, int target, boolean cacheExit,
                    int area, int viaRoom, int primeEntrance, int room,
                    int[] expectModules, int expectRoom, int expectArea,
                    String[] chain, int[] writes) {
+            this(id, label, beat, kind, target, cacheExit, area, viaRoom, primeEntrance, room,
+                    expectModules, expectRoom, expectArea, chain, writes, -1);
+        }
+
+        Checkpoint(String id, String label, int beat, Kind kind, int target, boolean cacheExit,
+                   int area, int viaRoom, int primeEntrance, int room,
+                   int[] expectModules, int expectRoom, int expectArea,
+                   String[] chain, int[] writes, int fallRoom) {
             this.id = id;
             this.label = label;
             this.beat = beat;
@@ -58,6 +68,7 @@ public final class Progression {
             this.expectArea = expectArea;
             this.chain = chain;
             this.writes = writes;
+            this.fallRoom = fallRoom;
         }
 
         public String rowLabel() {
@@ -73,6 +84,8 @@ public final class Progression {
         boolean writeSram(int offset, int value);
         void pause();
         void resume();
+        /** True when the emulator is already paused (the pause menu is open). */
+        default boolean isPaused() { return false; }
         long nowMs();
         void sleepMs(long ms);
     }
@@ -158,6 +171,7 @@ public final class Progression {
                 case 0: next = operand; break;
                 case 1: next = (current | operand) & 0xFF; break;
                 case 2: next = current & ~operand & 0xFF; break;
+                case 3: next = Math.max(current, operand); break; // preset mode "max"
                 default: throw new Failure("Bad write op " + op);
             }
             expected.put(addr, next);
@@ -166,45 +180,68 @@ public final class Progression {
     }
 
     /**
-     * Write WRAM bytes in-place and sync SRAM (active slot + mirror + checksum)
-     * without changing pause state. Used when applying presets/edits from the
-     * paused menu overlay during normal play.
+     * Write WRAM bytes in-place and sync SRAM (active slot + mirror + checksum).
+     * Pauses for the writes so no frame sees half a preset; an emulator that was
+     * already paused (the pause menu) stays paused.
      */
     static String applyWrites(String label, int[] writes, Host host) {
         try {
             String idle = idleProblem(host);
             if (idle != null) return idle;
+            requireActiveSlot(host); // refuse before writing anything
             Map<Integer, Integer> expected = resolveBytes(writes, host);
-            for (Map.Entry<Integer, Integer> e : expected.entrySet()) {
-                if (!host.writeByte(e.getKey(), e.getValue())) {
-                    throw new Failure(String.format(Locale.ROOT, "Write failed at $%06X", e.getKey()));
+            boolean wasPaused = host.isPaused();
+            if (!wasPaused) host.pause();
+            int slot;
+            try {
+                for (Map.Entry<Integer, Integer> e : expected.entrySet()) {
+                    if (!host.writeByte(e.getKey(), e.getValue())) {
+                        throw new Failure(String.format(Locale.ROOT, "Write failed at $%06X", e.getKey()));
+                    }
                 }
+                slot = syncSram(host);
+            } finally {
+                if (!wasPaused) host.resume();
             }
-            int slot = syncSram(host);
             return String.format(Locale.ROOT, "Applied %s (WRAM + slot %d SRAM)", label, slot);
         } catch (Failure f) {
             return "Preset " + label + " failed: " + f.getMessage();
         }
     }
 
-    static int activeSlot(Host host) {
+    /** Raw $701FFE word, or -1 when unreadable. */
+    static int activeSlotWord(Host host) {
         int lo = host.readSram(SRAM_ACTIVE_SLOT);
         int hi = host.readSram(SRAM_ACTIVE_SLOT + 1);
-        int value = (lo < 0 ? 0 : lo) | ((hi < 0 ? 0 : hi) << 8);
-        return (value == 2 || value == 4 || value == 6) ? value / 2 : 1;
+        return lo < 0 || hi < 0 ? -1 : lo | (hi << 8);
+    }
+
+    /** Save slot 1..3 from $701FFE (2/4/6), or -1 when it names no slot (shared rule §3.4). */
+    static int activeSlot(Host host) {
+        int word = activeSlotWord(host);
+        return word < 0 ? -1 : SaveFields.activeSlot(word);
+    }
+
+    static int requireActiveSlot(Host host) throws Failure {
+        int slot = activeSlot(host);
+        if (slot < 0) {
+            int word = activeSlotWord(host);
+            throw new Failure(word < 0
+                    ? "Could not read $701FFE; SRAM not written"
+                    : String.format(Locale.ROOT,
+                            "$701FFE = $%04X is not a save slot (load a save file first); SRAM not written", word));
+        }
+        return slot;
     }
 
     /** Inverse checksum the game expects at +$4FE: 0x5A5A minus the word sum of 0..$4FD. */
     static int inverseChecksum(byte[] block) {
-        int total = 0;
-        for (int i = 0; i < CHECKSUM_OFFSET; i += 2) {
-            total += (block[i] & 0xFF) | ((block[i + 1] & 0xFF) << 8);
-        }
-        return (0x5A5A - total) & 0xFFFF;
+        return SaveFields.checksumFixup(block);
     }
 
     /** Copy the WRAM save block to the active slot (main + mirror). Returns the slot. */
     static int syncSram(Host host) throws Failure {
+        int slot = requireActiveSlot(host); // refuse before touching anything
         byte[] block = new byte[SAVE_SIZE];
         for (int i = 0; i < SAVE_SIZE; i++) {
             int b = host.readByte(SAVE_START + i);
@@ -218,7 +255,6 @@ public final class Progression {
                 || !host.writeByte(SAVE_START + CHECKSUM_OFFSET + 1, inverse >> 8)) {
             throw new Failure("Checksum write failed");
         }
-        int slot = activeSlot(host);
         int base = (slot - 1) * SAVE_SIZE;
         for (int start : new int[]{base, base + SRAM_MIRROR}) {
             for (int i = 0; i < SAVE_SIZE; i++) {
@@ -288,6 +324,15 @@ public final class Progression {
                 RESPAWN_FLAG, 0, BRIGHTNESS, 0x80, HDMA_ENABLE, 0, SUBMODULE, 0, SUBSUB, 0, MODULE, 0x08);
     }
 
+    static void fall(Host host, int roomId) throws Failure {
+        int prevLo = host.readByte(ROOM);
+        poke(host, FALL_STATE, 0x20, LINK_STATE, 0x01,
+                PREV_ROOM, prevLo < 0 ? 0 : prevLo,
+                ROOM + 1, (roomId >> 8) & 0xFF,
+                ROOM, roomId & 0xFF,
+                SUBMODULE, SUBMODE_FALL);
+    }
+
     static void requireNoSpawnFollower(Host host) throws Failure {
         if (host.readByte(FOLLOWER) == SPAWN_FOLLOWER) {
             throw new Failure("Follower $02 makes the entrance load the spawn point; clear it first");
@@ -318,6 +363,16 @@ public final class Progression {
             if (!waitPlay(host, concat(expectMods, MOD_MESSAGE))) {
                 throw new Failure("Warp did not finish; " + describe(host));
             }
+            if (cp.fallRoom >= 0) {
+                // location.room: drop into that room of the dungeon just entered (desktop
+                // OracleCheats.cs FallToRoom; shared conventions §3.4 rule 5).
+                fall(host, cp.fallRoom);
+                if (!waitPlay(host, MOD_DUNGEON, MOD_MESSAGE)) {
+                    throw new Failure(String.format(Locale.ROOT,
+                            "Fall to room $%03X did not finish; %s", cp.fallRoom, describe(host)));
+                }
+                steps.add(String.format(Locale.ROOT, "fell to room $%03X", cp.fallRoom));
+            }
         } else {
             // Module08 keeps the previous HUD and follower graphics; a full
             // entrance reload first rebuilds both, then the area warp follows.
@@ -340,6 +395,7 @@ public final class Progression {
         try {
             String idle = idleProblem(host);
             if (idle != null) return idle;
+            requireActiveSlot(host); // refuse before writing anything
             Map<Integer, Integer> expected = resolveBytes(cp, host);
             int slot;
             host.pause();
@@ -380,7 +436,16 @@ public final class Progression {
                 int wantWorld = (target.area & 0x40) != 0 ? 0x40 : 0;
                 int curWorld = host.readByte(SAVED_WORLD);
                 if (curWorld >= 0 && curWorld != wantWorld) {
-                    poke(host, SAVED_WORLD, wantWorld, WORLD_FLAG, wantWorld);
+                    // $7EF3CA is in the save block: keep SRAM (and its checksum) in step,
+                    // or a reload lands Link in the old world with a stale block.
+                    requireActiveSlot(host);
+                    host.pause();
+                    try {
+                        poke(host, SAVED_WORLD, wantWorld, WORLD_FLAG, wantWorld);
+                        syncSram(host);
+                    } finally {
+                        host.resume();
+                    }
                     steps.add("world " + (wantWorld != 0 ? "abyss" : "kalyxo"));
                 }
             }
@@ -405,12 +470,7 @@ public final class Progression {
             if (host.readByte(MODULE) != MOD_DUNGEON) {
                 return "Enter a dungeon/interior (module $07) before room fall";
             }
-            int prevLo = host.readByte(ROOM);
-            poke(host, FALL_STATE, 0x20, LINK_STATE, 0x01,
-                    PREV_ROOM, prevLo < 0 ? 0 : prevLo,
-                    ROOM + 1, (roomId >> 8) & 0xFF,
-                    ROOM, roomId & 0xFF,
-                    SUBMODULE, SUBMODE_FALL);
+            fall(host, roomId);
             if (!waitPlay(host, MOD_DUNGEON, MOD_MESSAGE)) {
                 throw new Failure("Room fall did not finish; " + describe(host));
             }
@@ -465,6 +525,9 @@ public final class Progression {
         public boolean writeSram(int offset, int value) { return MesenNative.writeSram(offset, value); }
         public void pause() { MesenNative.pauseEmu(); }
         public void resume() { MesenNative.resumeEmu(); }
+        public boolean isPaused() {
+            return MediaCapture.boolField(MediaCapture.parseObjectSafe(MesenNative.statusJson(false)), "paused", false);
+        }
         public long nowMs() { return System.currentTimeMillis(); }
         public void sleepMs(long ms) {
             try {

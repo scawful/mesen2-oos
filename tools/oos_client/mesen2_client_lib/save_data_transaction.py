@@ -18,6 +18,7 @@ from .save_data_profiles import (
     ProfileExpectation,
     SaveDataProfile,
     apply_profile,
+    bits_match,
     iter_profile_expectations,
     summarize_expectations,
 )
@@ -48,6 +49,12 @@ def _read_persistent_value(save_blob: bytes, addr: int, size: int) -> int:
 def _verify_wram(client, ops: list[ProfileExpectation]) -> list[str]:
     issues: list[str] = []
     for op in ops:
+        if op.kind == "bits":
+            raw = _read_value(client.bridge, op.addr, 1)
+            if not bits_match(raw, op):
+                issues.append(f"{_expectation_label(op)} expected mask 0x{int(op.mask or 0):02X} "
+                              f"{'set' if op.value else 'clear'} got 0x{raw:02X}")
+            continue
         if op.kind == "flag_bit":
             raw = _read_value(client.bridge, op.addr, 1)
             got = bool(raw & int(op.mask or 0))
@@ -81,6 +88,13 @@ def _verify_sram_slot(client, slot: int, ops: list[ProfileExpectation]) -> list[
 
     for op in ops:
         if not op.persistent:
+            continue
+
+        if op.kind == "bits":
+            raw = _read_persistent_value(save_blob, op.addr, 1)
+            if not bits_match(raw, op):
+                issues.append(f"SRAM slot {slot} {_expectation_label(op)} expected mask "
+                              f"0x{int(op.mask or 0):02X} {'set' if op.value else 'clear'} got 0x{raw:02X}")
             continue
 
         if op.kind == "flag_bit":

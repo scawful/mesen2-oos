@@ -19,6 +19,9 @@ final class ProgressionTest {
         final List<String> log = new ArrayList<>();
         long now;
         int paused;
+        /** pause() calls, and whether the menu already had the emulator paused. */
+        int pauseCalls;
+        boolean menuPaused;
         int pending = -1;
         boolean neverLand;
         int landArea = -1;
@@ -28,6 +31,7 @@ final class ProgressionTest {
             wram.put(Progression.MODULE, module);
             wram.put(Progression.SUBMODULE, 0);
             wram.put(Progression.INDOORS, indoors);
+            sram.put(Progression.SRAM_ACTIVE_SLOT, 0x02); // a save file is loaded: slot 1
         }
 
         public int readByte(int addr) { return wram.getOrDefault(addr, 0); }
@@ -44,7 +48,8 @@ final class ProgressionTest {
         }
         public int readSram(int offset) { return sram.getOrDefault(offset, 0); }
         public boolean writeSram(int offset, int value) { sram.put(offset, value & 0xFF); return true; }
-        public void pause() { paused++; }
+        public void pause() { paused++; pauseCalls++; }
+        public boolean isPaused() { return menuPaused; }
         public void resume() { paused--; }
         public long nowMs() { return now; }
         public void sleepMs(long ms) {
@@ -81,6 +86,9 @@ final class ProgressionTest {
         testApplyWritesInPlace();
         testWarpOnlyWithoutSramOverwrite();
         testFallToRoom();
+        testRefusesWithoutSaveSlot();
+        testWorldSwitchSyncsSram();
+        testCheckpointRoomFall();
         System.out.println("ProgressionTest OK (" + checks + " checks)");
     }
 
@@ -178,11 +186,13 @@ final class ProgressionTest {
         check((total & 0xFFFF) == 0x5A5A, "words incl. checksum sum to $5A5A");
 
         Emu emu = new Emu(0x09, 0);
-        check(Progression.activeSlot(emu) == 1, "slot defaults to 1");
+        check(Progression.activeSlot(emu) == 1, "SRAM $1FFE=2 is slot 1");
         emu.sram.put(0x1FFE, 4);
         check(Progression.activeSlot(emu) == 2, "SRAM $1FFE=4 is slot 2");
-        emu.sram.put(0x1FFE, 3);
-        check(Progression.activeSlot(emu) == 1, "odd value falls back to slot 1");
+        for (int bad : new int[]{0, 1, 3, 8}) {
+            emu.sram.put(0x1FFE, bad);
+            check(Progression.activeSlot(emu) == -1, "SRAM $1FFE=" + bad + " names no slot");
+        }
         emu.sram.put(0x1FFE, 6);
         emu.wram.put(0x7EF359, 2);
         int slot;
@@ -202,7 +212,7 @@ final class ProgressionTest {
         Emu emu = new Emu(0x0E, 0);
         String result = Progression.apply(find("d1-entrance"), emu);
         check(result.startsWith("Resume normal play"), "refuses in message module: " + result);
-        check(emu.log.isEmpty() && emu.sram.isEmpty(), "nothing written when refused");
+        check(emu.log.isEmpty() && emu.sram.size() == 1, "nothing written when refused");
         emu = new Emu(0x09, 0);
         emu.wram.put(Progression.SUBMODULE, 0x23);
         check(Progression.apply(find("d1-entrance"), emu).startsWith("Resume normal play"), "refuses mid-transition");
@@ -255,16 +265,73 @@ final class ProgressionTest {
         };
         String res = Progression.applyWrites("FULL", ops, emu);
         check(res.contains("Applied FULL") && res.contains("slot 2"), "in-place status: " + res);
-        check(emu.paused == 0, "in-place keeps pause state untouched");
+        check(emu.paused == 0 && emu.pauseCalls == 1, "in-place pauses for the writes, then resumes");
         check(emu.wram.get(0x7EF3D8) == 0x03 && emu.sram.get(0x500 + 0x3D8) == 0x03,
                 "in-place writes WRAM + slot 2 SRAM");
         check(emu.sram.get(0x500 + 0x3B2) == 0xA5 && emu.sram.get(0x500 + 0xF00 + 0x3B2) == 0xA5,
                 "mirror SRAM synced");
         check(emu.sram.get(0x500 + 0x4FE).equals(emu.wram.get(0x7EF4FE)), "checksum updated");
 
+        Emu menu = new Emu(0x09, 0);
+        menu.menuPaused = true;
+        check(Progression.applyWrites("FULL", ops, menu).contains("Applied FULL") && menu.pauseCalls == 0,
+                "in-place from the pause menu leaves the emulator paused");
+
         Emu blocked = new Emu(0x01, 0);
         check(Progression.applyWrites("FULL", ops, blocked).startsWith("Resume normal play"),
                 "in-place refused outside play");
+    }
+
+    static void testRefusesWithoutSaveSlot() {
+        int[] ops = {0x7EF359, 0, 0x02};
+        Emu emu = new Emu(0x09, 0);
+        emu.sram.put(Progression.SRAM_ACTIVE_SLOT, 0x00); // title screen / no file chosen
+        String res = Progression.applyWrites("X", ops, emu);
+        check(res.contains("not a save slot") && !emu.wram.containsKey(0x7EF359) && emu.sram.size() == 1,
+                "in-place refused without a save slot, nothing written: " + res);
+        String cp = Progression.apply(find("d1-entrance"), emu);
+        check(cp.contains("not a save slot") && emu.log.isEmpty() && emu.sram.size() == 1,
+                "checkpoint refused without a save slot: " + cp);
+        try {
+            Progression.syncSram(emu);
+            check(false, "syncSram must refuse");
+        } catch (Progression.Failure expected) {
+            check(emu.sram.size() == 1 && !emu.wram.containsKey(0x7EF4FE), "syncSram refused before writing");
+        }
+    }
+
+    static void testWorldSwitchSyncsSram() {
+        Progression.Checkpoint darkArea = null;
+        for (Progression.Checkpoint cp : data.areaWarps) {
+            if ((cp.area & 0x40) != 0) {
+                darkArea = cp;
+                break;
+            }
+        }
+        Emu emu = new Emu(0x09, 0);
+        emu.landArea = darkArea.area;
+        String res = Progression.warpOnly(darkArea, emu);
+        check(res.contains("world abyss") && !res.contains("failed"), "world switch: " + res);
+        check(emu.sram.get(0x3CA) == 0x40 && emu.sram.get(0xF00 + 0x3CA) == 0x40,
+                "SavedWorld synced to slot 1 main + mirror");
+        int total = 0;
+        for (int i = 0; i < Progression.SAVE_SIZE; i += 2) {
+            total += emu.sram.getOrDefault(i, 0) | (emu.sram.getOrDefault(i + 1, 0) << 8);
+        }
+        check((total & 0xFFFF) == 0x5A5A, "slot checksum valid after world switch");
+        check(emu.paused == 0, "world switch pause balanced");
+    }
+
+    static void testCheckpointRoomFall() {
+        Progression.Checkpoint cp = find("d8-sky-boss-room");
+        check(cp.kind == Progression.Kind.ENTRANCE && cp.fallRoom == 0x96, "location.room parsed as a fall");
+        Emu emu = new Emu(0x09, 0);
+        emu.landRoom = 0x0037;
+        String res = Progression.apply(cp, emu);
+        check(!res.contains("failed") && !res.contains("CHECK") && res.contains("fell to room $096"),
+                "d8-sky-boss-room falls into $096 and verifies: " + res);
+        check(emu.log.size() == 2 && emu.log.get(1).equals("fall room 0096"), "entrance then fall: " + emu.log);
+        check(emu.wram.get(Progression.ROOM) == 0x96, "landed in room $096");
     }
 
     static void testWarpOnlyWithoutSramOverwrite() {

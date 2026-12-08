@@ -1,0 +1,48 @@
+{
+  "schema": "oos-bug-snapshot-v1",
+  "timestampUtc": "2026-11-20T10:15:00Z",
+  "timestampMs": 1795169700000,
+  "category": "collision",
+  "note": "",
+  "rom": {
+    "name": "oos168x.sfc",
+    "path": "/storage/emulated/0/OracleOfSecrets/oos168x.sfc",
+    "sha1": "0E365616014911F7C6FFDA04D9A0CF718BB204C2"
+  },
+  "artifacts": {
+    "screenshot": "screenshot.png",
+    "saveState": null,
+    "replayVideo": null,
+    "screenshotOk": true,
+    "saveStateOk": false,
+    "replayOk": false
+  },
+  "emulator": {
+    "frames": 51234,
+    "paused": true,
+    "fastForward": false,
+    "recording": false
+  },
+  "telemetry": {
+    "mode": 9,
+    "sub": 0,
+    "indoor": 0,
+    "area": 64,
+    "room": -1,
+    "linkX": 1200,
+    "linkY": 900,
+    "linkLayer": 0,
+    "linkDir": 2,
+    "linkState": 0,
+    "fallState": 0,
+    "linkForm": 0,
+    "health": 24,
+    "maxHealth": 48,
+    "magic": 128,
+    "rupees": 50,
+    "gameState": 2,
+    "oosProg": 1,
+    "oosProg2": 148
+  },
+  "activeSprites": []
+}
