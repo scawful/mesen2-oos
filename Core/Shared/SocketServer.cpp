@@ -854,26 +854,12 @@ void SocketServer::ServerLoop() {
 			if (pfds[i].revents & POLLIN) {
 				if (!HandleClient(pfds[i].fd)) {
 					// Connection should be closed
-					close(pfds[i].fd);
-
-					// Remove from event clients if it was subscribed
-					{
-						auto lock = _eventLock.AcquireSafe();
-						_eventSubscriptions.erase(pfds[i].fd);
-					}
-
+					CloseClient(pfds[i].fd);
 					pfds.erase(pfds.begin() + i);
 					continue;
 				}
 			} else if (pfds[i].revents & (POLLERR | POLLHUP | POLLNVAL)) {
-				close(pfds[i].fd);
-
-				// Remove from event clients
-				{
-					auto lock = _eventLock.AcquireSafe();
-					_eventSubscriptions.erase(pfds[i].fd);
-				}
-
+				CloseClient(pfds[i].fd);
 				pfds.erase(pfds.begin() + i);
 				continue;
 			}
@@ -883,8 +869,37 @@ void SocketServer::ServerLoop() {
 
 	// Cleanup remaining
 	for (size_t i = 1; i < pfds.size(); i++) {
-		close(pfds[i].fd);
+		CloseClient(pfds[i].fd);
 	}
+}
+
+void SocketServer::CloseClient(int clientFd) {
+	// Registrations are keyed by descriptor too: forget the agent on
+	// disconnect so the count stays accurate in long sessions and a reused
+	// descriptor does not inherit a departed agent's identity.
+	{
+		auto agentLock = _agentLock.AcquireSafe();
+		_registeredAgents.erase(clientFd);
+	}
+
+	// Drop the event subscription before the descriptor number can be reused.
+	// BroadcastEvent writes to subscribed descriptors from the emulation thread
+	// while holding _eventLock; closing first let it write events into whatever
+	// socket or file next received this descriptor number.
+	auto lock = _eventLock.AcquireSafe();
+	_eventSubscriptions.erase(clientFd);
+	close(clientFd);
+}
+
+bool SocketServer::WriteClientResponse(int clientFd, const string& data) {
+	// Subscribed clients also receive events from the emulation thread.  Hold
+	// _eventLock so an event line cannot be spliced into a response that needs
+	// several partial writes (e.g. a base64 screenshot).
+	auto lock = _eventLock.AcquireSafe();
+	if (_eventSubscriptions.find(clientFd) == _eventSubscriptions.end()) {
+		lock.Release();
+	}
+	return WriteAll(clientFd, data);
 }
 
 bool SocketServer::HandleClient(int clientFd) {
@@ -899,7 +914,7 @@ bool SocketServer::HandleClient(int clientFd) {
 			response.error = readError;
 			response.errorCode = SocketErrorCode::ConnectionError;
 			string responseJson = response.ToJson() + "\n";
-			if (!WriteAll(clientFd, responseJson)) {
+			if (!WriteClientResponse(clientFd, responseJson)) {
 				return false; // Failure to write error response, close connection
 			}
 		}
@@ -915,7 +930,7 @@ bool SocketServer::HandleClient(int clientFd) {
 		response.error = parseError.empty() ? "Invalid request" : parseError;
 		response.errorCode = SocketErrorCode::InvalidRequest;
 		string responseJson = response.ToJson() + "\n";
-		WriteAll(clientFd, responseJson);
+		WriteClientResponse(clientFd, responseJson);
 		return true; // Keep open, maybe next command is valid
 	}
 
@@ -928,7 +943,7 @@ bool SocketServer::HandleClient(int clientFd) {
 		response.error = validationError;
 		response.errorCode = validationErrorCode;
 		string responseJson = response.ToJson() + "\n";
-		WriteAll(clientFd, responseJson);
+		WriteClientResponse(clientFd, responseJson);
 		return true; // Keep open, validation errors are retryable
 	}
 
@@ -1001,7 +1016,7 @@ bool SocketServer::HandleClient(int clientFd) {
 	}
 
 	string responseJson = response.ToJson() + "\n";
-	WriteAll(clientFd, responseJson);
+	WriteClientResponse(clientFd, responseJson);
 
 	// If the command was SUBSCRIBE, we definitely keep it open,
 	// but generally we keep all open now until they disconnect.

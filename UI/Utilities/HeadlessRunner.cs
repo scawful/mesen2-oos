@@ -47,15 +47,18 @@ namespace Mesen.Utilities
 				}
 			};
 
-			Console.CancelKeyPress += (sender, e) => {
-				e.Cancel = true;
-				InstanceLog.QuitRequested("Ctrl+C: stopping");
-				EmuApi.Stop();
-			};
-			using PosixSignalRegistration sigTerm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, ctx => {
-				//Stop like Ctrl+C so the battery file is saved before the process exits
-				ctx.Cancel = true;
-				InstanceLog.QuitRequested("received SIGTERM: stopping");
+			if(OperatingSystem.IsWindows()) {
+				Console.CancelKeyPress += (sender, e) => {
+					e.Cancel = true;
+					InstanceLog.QuitRequested("Ctrl+C: stopping");
+					EmuApi.Stop();
+				};
+			}
+			//SIGINT/SIGTERM/SIGHUP stop emulation (so the battery file is saved); the loop
+			//below then releases the core normally instead of the runtime calling exit()
+			//underneath it. A second signal or a stuck shutdown (20 s) exits immediately.
+			ShutdownGuard.RegisterSignalHandlers(signal => {
+				InstanceLog.QuitRequested($"received {signal}: stopping");
 				EmuApi.Stop();
 			});
 

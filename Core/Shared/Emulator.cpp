@@ -152,12 +152,10 @@ void Emulator::ReleaseInternal(bool processExit)
 		MessageManager::Log("[Shutdown] Emulator::Release BEGIN");
 	}
 
-	Stop(!processExit, processExit, !processExit);
-	if(traceShutdown) {
-		MessageManager::Log("[Shutdown] Emulator::Release after Stop()");
-	}
-
-	// Stop socket server
+	// Stop the socket server first: its thread runs client commands (load
+	// state, reset, memory reads, frame stepping) directly against the console,
+	// so it must be joined before Stop() destroys the console.  Joining here
+	// also lets any in-flight command finish against a live emulator.
 	if(_socketServer) {
 		if(traceShutdown) {
 			MessageManager::Log("[Shutdown] Emulator::Release stopping socket server");
@@ -167,6 +165,11 @@ void Emulator::ReleaseInternal(bool processExit)
 		if(traceShutdown) {
 			MessageManager::Log("[Shutdown] Emulator::Release socket server stopped");
 		}
+	}
+
+	Stop(!processExit, processExit, !processExit);
+	if(traceShutdown) {
+		MessageManager::Log("[Shutdown] Emulator::Release after Stop()");
 	}
 
 	_gameClient->Disconnect();

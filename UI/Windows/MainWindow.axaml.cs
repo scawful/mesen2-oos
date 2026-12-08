@@ -46,11 +46,9 @@ namespace Mesen.Windows
 		private bool _testModeEnabled;
 		private bool _needResume = false;
 		private bool _needCloseValidation = true;
-		private bool _stopSignalReceived = false;
+		private bool _forceShutdown = false;
 		private bool _placeDefaultWindowFrame = false;
 		private DispatcherTimer? _windowFrameSaveTimer;
-		private readonly PosixSignalRegistration _sigTerm;
-		private readonly PosixSignalRegistration _sigInt;
 		private bool _shutdownStarted = false;
 		private bool _shutdownCompleted = false;
 		private readonly CancellationTokenSource _shutdownCts = new();
@@ -97,6 +95,13 @@ namespace Mesen.Windows
 				ShowInTaskbar = false;
 				Opacity = 0;
 				WindowState = WindowState.Minimized;
+			} else if(Environment.GetEnvironmentVariable("MESEN2_TEST_HIDDEN_WINDOW") == "1") {
+				//Automated GUI tests (e.g. shutdown tests): keep the normal window
+				//lifecycle, but invisible, out of the taskbar, and without
+				//taking focus from the user's frontmost app.
+				ShowInTaskbar = false;
+				ShowActivated = false;
+				Opacity = 0;
 			}
 
 			_model = new MainWindowViewModel();
@@ -150,10 +155,10 @@ namespace Mesen.Windows
 			PositionChanged += (s, e) => ScheduleWindowFrameSave();
 			this.GetPropertyChangedObservable(ClientSizeProperty).Subscribe(x => ScheduleWindowFrameSave());
 
-			//kill -TERM / Ctrl+C: close through the normal shutdown path (saves config and SRAM).
+			//kill -TERM / Ctrl+C / SIGHUP: close through the normal shutdown path (saves config and SRAM).
 			//The runtime default exits mid-frame (exit 143 or a crash in the render thread).
-			_sigTerm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, OnStopSignal);
-			_sigInt = PosixSignalRegistration.Create(PosixSignal.SIGINT, OnStopSignal);
+			//A second signal, or a shutdown that takes over 20 s, exits immediately (ShutdownGuard).
+			ShutdownGuard.RegisterSignalHandlers(OnStopSignal);
 
 #if DEBUG
 			this.AttachDevTools();
@@ -197,7 +202,7 @@ namespace Mesen.Windows
 				return;
 			}
 
-			if(_needCloseValidation) {
+			if(_needCloseValidation && !_forceShutdown) {
 				ValidateExit();
 				return;
 			}
@@ -210,11 +215,13 @@ namespace Mesen.Windows
 				}
 			}
 
-			if(ApplicationHelper.GetOpenedWindows().Count > 1) {
+			if(ApplicationHelper.GetOpenedWindows().Count > 1 && !_forceShutdown) {
+				//Another window cancelled its close (e.g unsaved changes prompt)
 				return;
 			}
 
 			_shutdownStarted = true;
+			ShutdownGuard.ArmWatchdog();
 			InstanceLog.QuitRequested("main window closing (" + e.CloseReason + ")");
 			_shutdownCts.Cancel();
 			_emulatorOperationShutdownTask = EmulatorOperationTracker.BeginShutdownAsync();
@@ -238,6 +245,7 @@ namespace Mesen.Windows
 				void Trace(string message)
 				{
 					if(traceShutdown) {
+						ShutdownGuard.Trace(message);
 						try {
 							EmuApi.WriteLogEntry("[Shutdown] " + message);
 						} catch {
@@ -287,10 +295,15 @@ namespace Mesen.Windows
 				TraceStep("DebugApi.ReleaseDebugger", () => DebugApi.ReleaseDebugger());
 				TraceStep("SingleInstance unsubscribe", () => SingleInstance.Instance.ArgumentsReceived -= Instance_ArgumentsReceived);
 				TraceStep("_listener.Dispose", () => _listener?.Dispose());
-				TraceStep("EmuApi.Stop", () => EmuApi.Stop());
-				TraceStep("EmuApi.Release", () => EmuApi.Release());
+				//Persist settings before native teardown, so a stuck or crashing
+				//core (or the shutdown watchdog) cannot lose them.
 				TraceStep("SaveWindowSettings", () => ConfigManager.Config.MainWindow.SaveWindowSettings(this));
 				TraceStep("Config.Save", () => ConfigManager.Config.Save());
+				//Release() stops the socket server, then performs the same Stop()
+				//(notification, recent game save, battery save) EmuApi.Stop() did.
+				//Calling Stop() separately first destroyed the console while
+				//socket clients could still run commands against it.
+				TraceStep("EmuApi.Release", () => EmuApi.Release());
 				shutdownTimer.Stop();
 				Trace("Main window shutdown finished in " + shutdownTimer.ElapsedMilliseconds + "ms");
 			} finally {
@@ -301,8 +314,7 @@ namespace Mesen.Windows
 
 		private static bool ShouldTraceShutdown()
 		{
-			string? value = Environment.GetEnvironmentVariable("MESEN2_SHUTDOWN_TRACE");
-			return !string.IsNullOrWhiteSpace(value) && value != "0" && !value.Equals("false", StringComparison.OrdinalIgnoreCase);
+			return ShutdownGuard.TraceEnabled;
 		}
 
 		private static double GetPositionScale(double deviceScale)
@@ -387,19 +399,20 @@ namespace Mesen.Windows
 			_windowFrameSaveTimer.Start();
 		}
 
-		private void OnStopSignal(PosixSignalContext context)
+		/// <summary>
+		/// Shutdown requested by the OS (termination signal, invoked on the signal
+		/// thread): skip the exit confirmation and don't let another window's close
+		/// prompt cancel it.  ShutdownGuard handles a second signal.
+		/// </summary>
+		private void OnStopSignal(PosixSignal signal)
 		{
-			if(_stopSignalReceived) {
-				InstanceLog.Write($"received {context.Signal} again: default termination");
-				return;
-			}
-
-			_stopSignalReceived = true;
-			context.Cancel = true;
-			InstanceLog.QuitRequested($"received {context.Signal}: closing the main window (send it again to force)");
+			InstanceLog.QuitRequested($"received {signal}: closing the main window (send it again to force)");
 			Dispatcher.UIThread.Post(() => {
+				_forceShutdown = true;
 				_needCloseValidation = false;
-				Close();
+				if(!_shutdownStarted) {
+					Close();
+				}
 			});
 		}
 

@@ -332,6 +332,8 @@ private:
 
 	void ServerLoop();
 	bool HandleClient(int clientFd);
+	static void CloseClient(int clientFd);
+	static bool WriteClientResponse(int clientFd, const string& data);
 	bool ParseCommand(const string& json, SocketCommand& cmd, string& error);
 	void RegisterHandlers();
 
