@@ -1353,6 +1353,7 @@ namespace Mesen.ViewModels
 			OracleMenuItems = new List<object>() {
 				CreateOracleCommand(OperatingSystem.IsMacOS() ? "Oracle Tools...  (Cmd+Shift+O)" : "Oracle Tools...  (Ctrl+Shift+O)", () => OracleToolsWindow.Open(wnd)),
 				CreateOracleCommand("Control Center...", () => OpenOracleControlCenter(wnd)),
+				CreateOracleCommand("Spectate Agent Session...", () => ApplicationHelper.GetOrCreateUniqueWindow(wnd, () => new AgentSpectatorWindow())),
 				new ContextMenuSeparator(),
 				new MainMenuAction() {
 					ActionType = ActionType.Custom,

@@ -71,6 +71,9 @@ public:
 
 	static bool IsSupported();
 
+	//Advances the frame counter; true when this frame is one the stream sends (every Nth frame).
+	//Call once per emulated frame, before rendering anything for the stream.
+	bool TakeFrameSlot();
 	void PushFrame(const uint32_t* buffer, uint32_t width, uint32_t height);
 	void PushAudio(const int16_t* samples, uint32_t sampleCount, uint32_t sampleRate);
 

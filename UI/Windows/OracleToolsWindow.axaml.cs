@@ -273,6 +273,11 @@ namespace Mesen.Windows
 			}
 		}
 
+		private void OnOpenAgentSpectatorClick(object? sender, RoutedEventArgs e)
+		{
+			ApplicationHelper.GetOrCreateUniqueWindow(this, () => new AgentSpectatorWindow());
+		}
+
 		private void OnOpenSaveDataEditorClick(object? sender, RoutedEventArgs e)
 		{
 			ApplicationHelper.GetOrCreateUniqueWindow(this, () => new OracleSaveDataEditorWindow());

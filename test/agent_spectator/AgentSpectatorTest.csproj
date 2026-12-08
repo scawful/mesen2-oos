@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>Mesen</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../UI/Utilities/AgentSpectator.cs" />
+    <Compile Include="../../UI/Utilities/AgentSpectatorSession.cs" />
+  </ItemGroup>
+</Project>

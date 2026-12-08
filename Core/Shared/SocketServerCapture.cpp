@@ -649,6 +649,8 @@ SocketResponse SocketServer::HandleLive(Emulator* emu, const SocketCommand& cmd)
 			ss << ",\"video_path\":\"" << Escape(live->GetVideoPath()) << "\"";
 			ss << ",\"fps\":" << std::fixed << std::setprecision(4) << emu->GetFps() / live->GetFrameInterval();
 			ss << ",\"every\":" << live->GetFrameInterval() << ",\"downscale\":" << live->GetDownscale();
+			//frame_gate: skipped frames cost nothing (no camera render, no audio capture without an audio pipe)
+			ss << ",\"frame_gate\":true";
 			ss << ",\"sample_rate\":" << live->GetSampleRate() << ",\"channels\":2,\"sample_format\":\"s16le\"";
 			ss << ",\"video\":" << channel(live->GetVideoStats());
 			ss << ",\"audio\":" << (live->HasAudio() ? channel(live->GetAudioStats()) : "null");

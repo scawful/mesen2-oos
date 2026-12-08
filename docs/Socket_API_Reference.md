@@ -514,6 +514,12 @@ Frames are dropped, never queued without bound, when the reader falls behind.
 → {"success":true,"data":{"active":true,"width":256,"height":224,"pixel_format":"bgra","fps":60.0988,"every":1,"downscale":1,"sample_rate":48000,"channels":2,"sample_format":"s16le","video":{"connected":false,"sent":0,"dropped":0,"bytes":0},"audio":{...}}}
 ```
 `width`/`height` are the streamed size (camera output size / `downscale`).
+`frame_gate: true` (builds from 2026-12-07) means frames skipped by `every` cost
+nothing: the camera frame is rendered only for sent frames, and a stream without
+an `audio` pipe no longer turns on recording-grade audio processing. Older builds
+render every emulated frame while LIVE is on, which slows unthrottled runs.
+The desktop app's Oracle > Spectate Agent Session window streams through LIVE
+(see `docs/agent_spectator.md`).
 A 1280x720 BGRA stream is 220 MB/s; under background QoS a macOS pipe moves far
 less, so large cameras should use `downscale`. When reading the audio pipe with
 ffmpeg, do not use `-use_wallclock_as_timestamps` on it (ffmpeg stops reading).

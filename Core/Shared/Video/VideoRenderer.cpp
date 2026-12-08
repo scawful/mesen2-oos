@@ -393,7 +393,11 @@ void VideoRenderer::ProcessCapture(RenderedFrame& frame)
 	shared_ptr<LiveStreamSink> live = _liveSink.lock();
 	bool cameraRecording = recorder && _recordThroughCamera;
 
-	if(cameraRecording || live) {
+	//Render the camera frame only for frames the live stream will send: an unthrottled agent run
+	//sampled every Nth frame must not pay for a full-frame copy on every emulated frame
+	bool liveWantsFrame = live && live->TakeFrameSlot();
+
+	if(cameraRecording || liveWantsFrame) {
 		_camera.Render((uint32_t*)frame.FrameBuffer, frame.Width, frame.Height, pixelScale, _cameraFrame, _cameraFrameWidth, _cameraFrameHeight);
 
 		if(cameraRecording) {
@@ -408,7 +412,7 @@ void VideoRenderer::ProcessCapture(RenderedFrame& frame)
 			}
 		}
 
-		if(live) {
+		if(liveWantsFrame) {
 			live->PushFrame(_cameraFrame.data(), _cameraFrameWidth, _cameraFrameHeight);
 		}
 	}
@@ -476,7 +480,9 @@ shared_ptr<LiveStreamSink> VideoRenderer::GetLiveStream()
 
 bool VideoRenderer::NeedsRecordingSound()
 {
-	return _recorder || _liveSink;
+	//A video-only live stream (a spectator) needs no audio, so headless runs keep discarding it
+	shared_ptr<LiveStreamSink> live = _liveSink.lock();
+	return _recorder || (live && live->HasAudio());
 }
 
 bool VideoRenderer::StartRecording(string filename, RecordAviOptions options, bool throughCamera)
