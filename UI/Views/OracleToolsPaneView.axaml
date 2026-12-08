@@ -279,6 +279,7 @@
 					<TextBox Classes="row" Text="{Binding CaptureNotes}" Watermark="Notes (optional)" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="80" />
 					<Button HorizontalAlignment="Stretch" Content="Save state + screenshot" Click="OnCaptureStateClick" IsEnabled="{Binding !IsCommandInFlight}" />
 					<TextBlock Classes="hint" Margin="0,4,0,0" Text="{Binding LastCaptureText}" IsVisible="{Binding LastCaptureText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+					<Button HorizontalAlignment="Stretch" Content="Watch an agent session..." Click="OnOpenAgentSpectatorClick" ToolTip.Tip="Watch a running agent's Mesen live (read-only)." />
 					<TextBlock Classes="section" Text="Shared jumps &amp; feedback" />
 					<TextBlock Classes="hint" Text="{Binding PlayCatalogStatus}" />
 					<Grid ColumnDefinitions="*,4,Auto,4,Auto">

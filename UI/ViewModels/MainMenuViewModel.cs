@@ -1352,6 +1352,7 @@ namespace Mesen.ViewModels
 
 			OracleMenuItems = new List<object>() {
 				CreateOracleCommand("Control Center...", () => OpenOracleControlCenter(wnd)),
+				CreateOracleCommand("Spectate Agent Session...", () => ApplicationHelper.GetOrCreateUniqueWindow(wnd, () => new AgentSpectatorWindow())),
 				new ContextMenuSeparator(),
 				new MainMenuAction() {
 					ActionType = ActionType.Custom,

@@ -175,12 +175,14 @@ LiveStreamSink::~LiveStreamSink()
 	_audio.reset();
 }
 
+bool LiveStreamSink::TakeFrameSlot()
+{
+	return _frameCounter++ % _frameInterval == 0;
+}
+
 void LiveStreamSink::PushFrame(const uint32_t* buffer, uint32_t width, uint32_t height)
 {
 	if(width != _sourceWidth || height != _sourceHeight) {
-		return;
-	}
-	if(_frameCounter++ % _frameInterval != 0) {
 		return;
 	}
 	if(_downscale == 1) {
