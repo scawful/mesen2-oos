@@ -39,7 +39,6 @@ namespace Mesen.Windows
 		private ContentControl _audioPlayer;
 		private MainMenuView _mainMenu;
 		private Control _oracleDebugPanel;
-		private Control _oracleToolsPane;
 		private Control _romOfferBanner;
 		private (PixelPoint Position, Size ClientSize, WindowState State)? _liveLoadWindow;
 		private CommandLineHelper? _cmdLine;
@@ -47,11 +46,9 @@ namespace Mesen.Windows
 		private bool _testModeEnabled;
 		private bool _needResume = false;
 		private bool _needCloseValidation = true;
-		private bool _stopSignalReceived = false;
+		private bool _forceShutdown = false;
 		private bool _placeDefaultWindowFrame = false;
 		private DispatcherTimer? _windowFrameSaveTimer;
-		private readonly PosixSignalRegistration _sigTerm;
-		private readonly PosixSignalRegistration _sigInt;
 		private bool _shutdownStarted = false;
 		private bool _shutdownCompleted = false;
 		private readonly CancellationTokenSource _shutdownCts = new();
@@ -98,6 +95,13 @@ namespace Mesen.Windows
 				ShowInTaskbar = false;
 				Opacity = 0;
 				WindowState = WindowState.Minimized;
+			} else if(Environment.GetEnvironmentVariable("MESEN2_TEST_HIDDEN_WINDOW") == "1") {
+				//Automated GUI tests (e.g. shutdown tests): keep the normal window
+				//lifecycle, but invisible, out of the taskbar, and without
+				//taking focus from the user's frontmost app.
+				ShowInTaskbar = false;
+				ShowActivated = false;
+				Opacity = 0;
 			}
 
 			_model = new MainWindowViewModel();
@@ -130,7 +134,7 @@ namespace Mesen.Windows
 			_audioPlayer = this.GetControl<ContentControl>("AudioPlayer");
 			_mainMenu = this.GetControl<MainMenuView>("MainMenu");
 			_oracleDebugPanel = this.GetControl<Control>("OracleDebugPanel");
-			_oracleToolsPane = this.GetControl<Control>("OracleToolsPane");
+			OracleToolsWindow.FocusStateChanged += OracleToolsWindow_FocusStateChanged;
 			_romOfferBanner = this.GetControl<Control>("RomOfferBanner");
 			_model.OracleDebugPanel.VisibilityModeChanged += Chrome_VisibilityChanged;
 			_model.RomOffer.VisibilityChanged += Chrome_VisibilityChanged;
@@ -151,10 +155,10 @@ namespace Mesen.Windows
 			PositionChanged += (s, e) => ScheduleWindowFrameSave();
 			this.GetPropertyChangedObservable(ClientSizeProperty).Subscribe(x => ScheduleWindowFrameSave());
 
-			//kill -TERM / Ctrl+C: close through the normal shutdown path (saves config and SRAM).
+			//kill -TERM / Ctrl+C / SIGHUP: close through the normal shutdown path (saves config and SRAM).
 			//The runtime default exits mid-frame (exit 143 or a crash in the render thread).
-			_sigTerm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, OnStopSignal);
-			_sigInt = PosixSignalRegistration.Create(PosixSignal.SIGINT, OnStopSignal);
+			//A second signal, or a shutdown that takes over 20 s, exits immediately (ShutdownGuard).
+			ShutdownGuard.RegisterSignalHandlers(OnStopSignal);
 
 #if DEBUG
 			this.AttachDevTools();
@@ -198,7 +202,7 @@ namespace Mesen.Windows
 				return;
 			}
 
-			if(_needCloseValidation) {
+			if(_needCloseValidation && !_forceShutdown) {
 				ValidateExit();
 				return;
 			}
@@ -211,11 +215,13 @@ namespace Mesen.Windows
 				}
 			}
 
-			if(ApplicationHelper.GetOpenedWindows().Count > 1) {
+			if(ApplicationHelper.GetOpenedWindows().Count > 1 && !_forceShutdown) {
+				//Another window cancelled its close (e.g unsaved changes prompt)
 				return;
 			}
 
 			_shutdownStarted = true;
+			ShutdownGuard.ArmWatchdog();
 			InstanceLog.QuitRequested("main window closing (" + e.CloseReason + ")");
 			_shutdownCts.Cancel();
 			_emulatorOperationShutdownTask = EmulatorOperationTracker.BeginShutdownAsync();
@@ -239,6 +245,7 @@ namespace Mesen.Windows
 				void Trace(string message)
 				{
 					if(traceShutdown) {
+						ShutdownGuard.Trace(message);
 						try {
 							EmuApi.WriteLogEntry("[Shutdown] " + message);
 						} catch {
@@ -288,10 +295,15 @@ namespace Mesen.Windows
 				TraceStep("DebugApi.ReleaseDebugger", () => DebugApi.ReleaseDebugger());
 				TraceStep("SingleInstance unsubscribe", () => SingleInstance.Instance.ArgumentsReceived -= Instance_ArgumentsReceived);
 				TraceStep("_listener.Dispose", () => _listener?.Dispose());
-				TraceStep("EmuApi.Stop", () => EmuApi.Stop());
-				TraceStep("EmuApi.Release", () => EmuApi.Release());
+				//Persist settings before native teardown, so a stuck or crashing
+				//core (or the shutdown watchdog) cannot lose them.
 				TraceStep("SaveWindowSettings", () => ConfigManager.Config.MainWindow.SaveWindowSettings(this));
 				TraceStep("Config.Save", () => ConfigManager.Config.Save());
+				//Release() stops the socket server, then performs the same Stop()
+				//(notification, recent game save, battery save) EmuApi.Stop() did.
+				//Calling Stop() separately first destroyed the console while
+				//socket clients could still run commands against it.
+				TraceStep("EmuApi.Release", () => EmuApi.Release());
 				shutdownTimer.Stop();
 				Trace("Main window shutdown finished in " + shutdownTimer.ElapsedMilliseconds + "ms");
 			} finally {
@@ -302,8 +314,7 @@ namespace Mesen.Windows
 
 		private static bool ShouldTraceShutdown()
 		{
-			string? value = Environment.GetEnvironmentVariable("MESEN2_SHUTDOWN_TRACE");
-			return !string.IsNullOrWhiteSpace(value) && value != "0" && !value.Equals("false", StringComparison.OrdinalIgnoreCase);
+			return ShutdownGuard.TraceEnabled;
 		}
 
 		private static double GetPositionScale(double deviceScale)
@@ -388,19 +399,20 @@ namespace Mesen.Windows
 			_windowFrameSaveTimer.Start();
 		}
 
-		private void OnStopSignal(PosixSignalContext context)
+		/// <summary>
+		/// Shutdown requested by the OS (termination signal, invoked on the signal
+		/// thread): skip the exit confirmation and don't let another window's close
+		/// prompt cancel it.  ShutdownGuard handles a second signal.
+		/// </summary>
+		private void OnStopSignal(PosixSignal signal)
 		{
-			if(_stopSignalReceived) {
-				InstanceLog.Write($"received {context.Signal} again: default termination");
-				return;
-			}
-
-			_stopSignalReceived = true;
-			context.Cancel = true;
-			InstanceLog.QuitRequested($"received {context.Signal}: closing the main window (send it again to force)");
+			InstanceLog.QuitRequested($"received {signal}: closing the main window (send it again to force)");
 			Dispatcher.UIThread.Post(() => {
+				_forceShutdown = true;
 				_needCloseValidation = false;
-				Close();
+				if(!_shutdownStarted) {
+					Close();
+				}
 			});
 		}
 
@@ -414,6 +426,7 @@ namespace Mesen.Windows
 
 		protected override void OnClosed(EventArgs e)
 		{
+			OracleToolsWindow.FocusStateChanged -= OracleToolsWindow_FocusStateChanged;
 			base.OnClosed(e);
 			_mouseManager.Dispose();
 		}
@@ -746,12 +759,11 @@ namespace Mesen.Windows
 				//When menu is set to auto-hide, don't count its height when calculating the window's final size
 				double menuHeight = ConfigManager.Config.Preferences.AutoHideMenu ? 0 : _mainMenu.Bounds.Height;
 				double oraclePanelHeight = _oracleDebugPanel.IsVisible ? _oracleDebugPanel.Bounds.Height : 0;
-				double oracleToolsWidth = _oracleToolsPane.IsVisible ? _oracleToolsPane.Bounds.Width : 0;
 				double romOfferHeight = _romOfferBanner.IsVisible ? _romOfferBanner.Bounds.Height : 0;
 
 				double width = Math.Max(MinWidth, Math.Round(screenSize.Height * aspectRatio) * scale);
 				double height = Math.Max(MinHeight, screenSize.Height * scale);
-				ClientSize = new Size(width + oracleToolsWidth, height + menuHeight + _audioPlayer.Bounds.Height + oraclePanelHeight + romOfferHeight);
+				ClientSize = new Size(width, height + menuHeight + _audioPlayer.Bounds.Height + oraclePanelHeight + romOfferHeight);
 				ResizeRenderer();
 			} else if(WindowState == WindowState.Maximized || WindowState == WindowState.FullScreen) {
 				_rendererSize = new Size(Math.Floor(screenSize.Width * scale), Math.Floor(screenSize.Height * scale));
@@ -800,7 +812,7 @@ namespace Mesen.Windows
 			}
 
 			//Keep the game at its current scale: grow or shrink the window around the
-			//status strip and tools pane instead of squeezing the renderer.
+			//status strip instead of squeezing the renderer.
 			double dpiScale = LayoutHelper.GetLayoutScale(this);
 			FrameInfo baseScreenSize = EmuApi.GetBaseScreenSize();
 			if(baseScreenSize.Height == 0 || _rendererPanel.Bounds.Height <= 0) {
@@ -963,6 +975,10 @@ namespace Mesen.Windows
 				return;
 			}
 
+			if(IsTextInputFocused()) {
+				return;
+			}
+
 			if(OperatingSystem.IsMacOS()) {
 				//Keyhandler handles key internally on macOS
 				return;
@@ -1012,7 +1028,7 @@ namespace Mesen.Windows
 			}
 
 			if(toggleExpanded) {
-				_model.OracleDebugPanel.ToggleCollapsedExpanded();
+				OracleToolsWindow.Toggle(this);
 				e.Handled = true;
 				return true;
 			}
@@ -1059,14 +1075,26 @@ namespace Mesen.Windows
 			}
 		}
 
+		private void OracleToolsWindow_FocusStateChanged(object? sender, EventArgs e)
+		{
+			//Tools window focus decides InBackground/TextInputFocused; never touch the core once shutdown began.
+			Dispatcher.UIThread.Post(() => {
+				if(!IsShutdownPending) {
+					UpdateBackgroundFlag();
+				}
+			});
+		}
+
 		private void UpdateBackgroundFlag()
 		{
-			//A focused text box (e.g. in the Oracle tools pane) counts as background so key
-			//presses reach the text box instead of the game. On macOS the native key monitor
-			//swallows every key while the main window is in the foreground.
-			bool textInputFocused = IsActive && IsTextInputFocused();
+			//A focused text box (e.g. in the Oracle Tools window) sets TextInputFocused so key
+			//presses reach the text box instead of the game without triggering background audio reduction.
+			//The Oracle Tools window counts as foreground: using it should not duck or mute the game.
+			bool toolsActive = OracleToolsWindow.IsActiveToolsWindow;
+			bool textInputFocused = (IsActive && IsTextInputFocused()) || OracleToolsWindow.IsTextInputFocused;
 			_model.OracleDebugPanel.IsTextInputFocused = textInputFocused;
-			ConfigApi.SetEmulationFlag(EmulationFlags.InBackground, !IsActive || textInputFocused);
+			ConfigApi.SetEmulationFlag(EmulationFlags.InBackground, !IsActive && !toolsActive);
+			ConfigApi.SetEmulationFlag(EmulationFlags.TextInputFocused, textInputFocused);
 		}
 
 		private void OnRendererPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -1084,7 +1112,7 @@ namespace Mesen.Windows
 
 			bool needPause = activeWindow == null && cfg.PauseWhenInBackground;
 			if(activeWindow != null) {
-				bool isConfigWindow = (activeWindow != this) && !DebugWindowManager.IsDebugWindow(activeWindow);
+				bool isConfigWindow = (activeWindow != this) && !DebugWindowManager.IsDebugWindow(activeWindow) && activeWindow is not OracleToolsWindow;
 				needPause |= cfg.PauseWhenInMenusAndConfig && !isConfigWindow && _mainMenu.MainMenu.IsOpen; //in main menu
 				needPause |= cfg.PauseWhenInMenusAndConfig && isConfigWindow; //in a window that's neither the main window nor a debug tool
 			}

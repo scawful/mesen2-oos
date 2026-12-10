@@ -10,6 +10,7 @@
 #include "CheatManager.h"
 #include "RomInfo.h"
 #include "Core/Debugger/Debugger.h"
+#include "Core/Debugger/DebugBreakHelper.h"
 #include "Core/Debugger/ExpressionEvaluator.h"
 #include "Core/Debugger/ITraceLogger.h"
 #include "Core/Debugger/ScriptManager.h"
@@ -26,8 +27,10 @@
 #include "Shared/Video/VideoDecoder.h"
 #include "Shared/Video/VideoRenderer.h"
 #include "Shared/Video/DebugHud.h"
-#include "Utilities/HexUtilities.h"
+#include "Shared/Audio/SoundMixer.h"
 #include "Utilities/Video/AviWriter.h"
+#include "Utilities/PNGHelper.h"
+#include "Utilities/HexUtilities.h"
 #include "Utilities/VirtualFile.h"
 #include "Utilities/FolderUtilities.h"
 #include "SNES/SnesPpuTypes.h"
@@ -39,7 +42,11 @@
 
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <unistd.h>
+#include <cstdlib>
+#include <cstring>
 #include <poll.h>
 #include <chrono>
 #include <cctype>
@@ -76,7 +83,7 @@ SimpleLock SocketServer::_breakpointLock;
 // Static member definitions for P register tracking
 std::deque<PRegisterChange> SocketServer::_pRegisterLog;
 uint32_t SocketServer::_pRegisterLogMaxSize = 1000;
-bool SocketServer::_pRegisterWatchEnabled = false;
+atomic<bool> SocketServer::_pRegisterWatchEnabled(false);
 uint8_t SocketServer::_lastPRegister = 0;
 SimpleLock SocketServer::_pRegisterLock;
 
@@ -84,6 +91,7 @@ SimpleLock SocketServer::_pRegisterLock;
 vector<MemoryWatchRegion> SocketServer::_memoryWatches;
 unordered_map<uint32_t, std::deque<MemoryWriteRecord>> SocketServer::_memoryWriteLog;
 uint32_t SocketServer::_nextMemoryWatchId = 1;
+atomic<bool> SocketServer::_hasMemoryWatches(false);
 SimpleLock SocketServer::_memoryWatchLock;
 
 // Static member definitions for symbol table
@@ -96,6 +104,7 @@ vector<SocketLogpoint> SocketServer::_logpoints;
 std::deque<LogpointHit> SocketServer::_logpointHits;
 uint32_t SocketServer::_nextLogpointId = 1;
 uint32_t SocketServer::_logpointHitMaxSize = 1000;
+atomic<bool> SocketServer::_hasLogpoints(false);
 SimpleLock SocketServer::_logpointLock;
 
 // Static member definitions for event subscription
@@ -108,7 +117,9 @@ SimpleLock SocketServer::_agentLock;
 
 // Static member definitions for command history
 std::deque<CommandHistoryEntry> SocketServer::_commandHistory;
-uint32_t SocketServer::_commandHistoryMaxSize = 100;
+uint32_t SocketServer::_commandHistoryMaxSize = 1000;
+uint64_t SocketServer::_commandHistorySeq = 0;
+
 SimpleLock SocketServer::_historyLock;
 
 // Static member definitions for save/load status
@@ -237,13 +248,52 @@ string SocketResponse::ToJson() const {
 	return ss.str();
 }
 
+static uint16_t ParseTcpPortFromEnv()
+{
+	const char* env = std::getenv("MESEN2_TCP_PORT");
+#ifdef __ANDROID__
+	if(!env || !*env) {
+		env = "27015";
+	}
+#endif
+	if(!env || !*env) {
+		return 0;
+	}
+	int port = atoi(env);
+	if(port <= 0 || port > 65535) {
+		return 0;
+	}
+	return static_cast<uint16_t>(port);
+}
+
+static string ParseTcpBindFromEnv()
+{
+#ifdef __ANDROID__
+	// Android exposes state-loading, memory-writing, input, and Lua commands.
+	// Keep that control plane device-local; hosts must use adb forwarding.
+	return "127.0.0.1";
+#else
+	const char* env = std::getenv("MESEN2_TCP_BIND");
+	if(env && *env) {
+		return env;
+	}
+	return "127.0.0.1";
+#endif
+}
+
 SocketServer::SocketServer(Emulator* emu) : _emu(emu), _running(false) {
-	// Create socket path (allow override via env var for deterministic agents)
-	const char* envPath = std::getenv("MESEN2_SOCKET_PATH");
-	if (envPath && strlen(envPath) > 0) {
-		_socketPath = envPath;
+	_tcpPort = ParseTcpPortFromEnv();
+	_useTcp = _tcpPort != 0;
+	if(_useTcp) {
+		_tcpBind = ParseTcpBindFromEnv();
+		_socketPath = "tcp://" + _tcpBind + ":" + std::to_string(_tcpPort);
 	} else {
-		_socketPath = "/tmp/mesen2-" + std::to_string(getpid()) + ".sock";
+		const char* envPath = std::getenv("MESEN2_SOCKET_PATH");
+		if(envPath && strlen(envPath) > 0) {
+			_socketPath = envPath;
+		} else {
+			_socketPath = "/tmp/mesen2-" + std::to_string(getpid()) + ".sock";
+		}
 	}
 	RegisterHandlers();
 }
@@ -298,6 +348,7 @@ void SocketServer::InitializeValidationRules() {
 	SocketServer::_validationRules["HEALTH"] = defaultRule;
 	SocketServer::_validationRules["PAUSE"] = defaultRule;
 	SocketServer::_validationRules["RESUME"] = defaultRule;
+	SocketServer::_validationRules["STOP_DEBUGGER"] = defaultRule;
 	SocketServer::_validationRules["RESET"] = defaultRule;
 	CommandValidation loadRomRule = defaultRule;
 	loadRomRule.requiredParams.insert("path");
@@ -306,6 +357,8 @@ void SocketServer::InitializeValidationRules() {
 	SocketServer::_validationRules["CPU"] = defaultRule;
 	SocketServer::_validationRules["GAMESTATE"] = defaultRule;
 	SocketServer::_validationRules["SPRITES"] = defaultRule;
+	SocketServer::_validationRules["RECORD"] = defaultRule;
+	SocketServer::_validationRules["OVERLAY"] = defaultRule;
 }
 
 SocketServer::~SocketServer() {
@@ -318,6 +371,7 @@ void SocketServer::RegisterHandlers() {
 	_handlers["HEALTH"] = HandleHealth;
 	_handlers["PAUSE"] = HandlePause;
 	_handlers["RESUME"] = HandleResume;
+	_handlers["STOP_DEBUGGER"] = HandleStopDebugger;
 	_handlers["RESET"] = HandleReset;
 	_handlers["LOADROM"] = HandleLoadRom;
 	_handlers["OFFER_ROM"] = HandleOfferRom;
@@ -338,6 +392,8 @@ void SocketServer::RegisterHandlers() {
 	_handlers["EXEC_LUA"] = HandleExecLua;
 	_handlers["HELP"] = HandleHelp;
 	_handlers["SCREENSHOT"] = HandleScreenshot;
+	_handlers["RECORD"] = HandleRecord;
+	_handlers["OVERLAY"] = HandleOverlay;
 	_handlers["CPU"] = HandleGetCpuState;
 	_handlers["STATEINSPECT"] = HandleStateInspector;
 	_handlers["INPUT"] = HandleSetInput;
@@ -386,9 +442,6 @@ void SocketServer::RegisterHandlers() {
 	// Performance handlers
 	_handlers["READBLOCK_BINARY"] = HandleReadBlockBinary;
 
-	// API discovery handlers
-	_handlers["HELP"] = HandleHelp;
-
 	// ALTTP game state handlers
 	_handlers["GAMESTATE"] = HandleGameState;
 	_handlers["SPRITES"] = HandleSprites;
@@ -431,7 +484,7 @@ void SocketServer::RegisterHandler(const string& command, CommandHandler handler
 
 // Debugger hook: Log P register changes
 void SocketServer::LogPRegisterChange(uint32_t pc, uint8_t oldP, uint8_t newP, uint8_t opcode, uint64_t cycleCount) {
-	if (!_pRegisterWatchEnabled) return;
+	if (!_pRegisterWatchEnabled.load(std::memory_order_relaxed)) return;
 	if (oldP == newP) return;  // No change
 
 	auto lock = _pRegisterLock.AcquireSafe();
@@ -453,6 +506,9 @@ void SocketServer::LogPRegisterChange(uint32_t pc, uint8_t oldP, uint8_t newP, u
 
 // Debugger hook: Check if any memory watch covers an address
 bool SocketServer::HasMemoryWatch(uint32_t addr) {
+	if (!_hasMemoryWatches.load(std::memory_order_relaxed)) {
+		return false;
+	}
 	auto lock = _memoryWatchLock.AcquireSafe();
 	for (const auto& watch : _memoryWatches) {
 		if (addr >= watch.startAddr && addr <= watch.endAddr) {
@@ -506,26 +562,56 @@ void SocketServer::LogMemoryWrite(uint32_t pc, uint32_t addr, uint16_t value, ui
 void SocketServer::Start() {
 	if (_running) return;
 
-	// Remove existing socket file
-	unlink(_socketPath.c_str());
+	if(_useTcp) {
+		_serverFd = socket(AF_INET, SOCK_STREAM, 0);
+		if(_serverFd < 0) {
+			MessageManager::Log("[SocketServer] Failed to create TCP socket");
+			return;
+		}
 
-	// Create Unix domain socket
-	_serverFd = socket(AF_UNIX, SOCK_STREAM, 0);
-	if (_serverFd < 0) {
-		MessageManager::Log("[SocketServer] Failed to create socket");
-		return;
-	}
+		int reuse = 1;
+		setsockopt(_serverFd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+#ifdef SO_REUSEPORT
+		setsockopt(_serverFd, SOL_SOCKET, SO_REUSEPORT, &reuse, sizeof(reuse));
+#endif
 
-	struct sockaddr_un addr;
-	memset(&addr, 0, sizeof(addr));
-	addr.sun_family = AF_UNIX;
-	strncpy(addr.sun_path, _socketPath.c_str(), sizeof(addr.sun_path) - 1);
+		struct sockaddr_in addr;
+		memset(&addr, 0, sizeof(addr));
+		addr.sin_family = AF_INET;
+		addr.sin_port = htons(_tcpPort);
+		if(inet_pton(AF_INET, _tcpBind.c_str(), &addr.sin_addr) != 1) {
+			MessageManager::Log("[SocketServer] Invalid TCP bind address: " + _tcpBind);
+			close(_serverFd);
+			_serverFd = -1;
+			return;
+		}
 
-	if (bind(_serverFd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
-		MessageManager::Log("[SocketServer] Failed to bind socket: " + _socketPath);
-		close(_serverFd);
-		_serverFd = -1;
-		return;
+		if(bind(_serverFd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
+			MessageManager::Log("[SocketServer] Failed to bind TCP " + _socketPath + ": " + string(strerror(errno)));
+			close(_serverFd);
+			_serverFd = -1;
+			return;
+		}
+	} else {
+		unlink(_socketPath.c_str());
+
+		_serverFd = socket(AF_UNIX, SOCK_STREAM, 0);
+		if(_serverFd < 0) {
+			MessageManager::Log("[SocketServer] Failed to create socket");
+			return;
+		}
+
+		struct sockaddr_un addr;
+		memset(&addr, 0, sizeof(addr));
+		addr.sun_family = AF_UNIX;
+		strncpy(addr.sun_path, _socketPath.c_str(), sizeof(addr.sun_path) - 1);
+
+		if(bind(_serverFd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
+			MessageManager::Log("[SocketServer] Failed to bind socket: " + _socketPath);
+			close(_serverFd);
+			_serverFd = -1;
+			return;
+		}
 	}
 
 	if (listen(_serverFd, 5) < 0) {
@@ -576,10 +662,10 @@ void SocketServer::Stop() {
 	}
 	_serverThread.reset();
 
-	// Remove socket file
-	unlink(_socketPath.c_str());
+	if(!_useTcp) {
+		unlink(_socketPath.c_str());
+	}
 
-	// Remove status file
 	string statusPath = GetStatusFilePath();
 	unlink(statusPath.c_str());
 
@@ -592,6 +678,18 @@ void SocketServer::Stop() {
 
 string SocketServer::GetStatusFilePath() const
 {
+	if(_useTcp) {
+		const char* overridePath = std::getenv("MESEN2_STATUS_PATH");
+		if(overridePath && *overridePath) {
+			return overridePath;
+		}
+#ifdef __ANDROID__
+		return "/data/local/tmp/mesen2-tcp-" + std::to_string(_tcpPort) + ".status";
+#else
+		return "/tmp/mesen2-tcp-" + std::to_string(_tcpPort) + ".status";
+#endif
+	}
+
 	string statusPath = _socketPath;
 	size_t pos = statusPath.rfind(".sock");
 	if(pos != string::npos && pos == statusPath.size() - 5) {
@@ -647,6 +745,65 @@ void SocketServer::UpdateStatusFile()
 	WriteFileAtomic(statusPath, ss.str());
 }
 
+bool SocketServer::HasActiveSocketDebugState() {
+	{
+		auto lock = _breakpointLock.AcquireSafe();
+		if(!_breakpoints.empty()) return true;
+	}
+	{
+		auto lock = _pRegisterLock.AcquireSafe();
+		if(_pRegisterWatchEnabled.load(std::memory_order_relaxed)) return true;
+	}
+	{
+		auto lock = _memoryWatchLock.AcquireSafe();
+		if(!_memoryWatches.empty()) return true;
+	}
+	{
+		auto lock = _logpointLock.AcquireSafe();
+		if(!_logpoints.empty()) return true;
+	}
+	{
+		auto lock = _watchTriggerLock.AcquireSafe();
+		if(!_watchTriggers.empty()) return true;
+	}
+	auto dbg = _emu->GetDebugger(false);
+	Debugger* debugger = dbg.GetDebugger();
+	if(debugger) {
+		if(debugger->GetScriptManager() && debugger->GetScriptManager()->HasScript()) {
+			return true;
+		}
+		for(CpuType cpuType : _emu->GetCpuTypes()) {
+			ITraceLogger* logger = debugger->GetTraceLogger(cpuType);
+			if(logger && logger->IsEnabled()) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+void SocketServer::MaybeAutoDetachDebugger(size_t clientCount) {
+	static constexpr auto kAutoDetachIdle = std::chrono::seconds(3);
+	auto now = std::chrono::steady_clock::now();
+	if(clientCount > 0) {
+		_lastClientActivity = now;
+		return;
+	}
+	if(!_socketStartedDebugger || !_emu) {
+		return;
+	}
+	if(!_emu->IsDebugging()) {
+		_socketStartedDebugger = false;
+		return;
+	}
+	if(now - _lastClientActivity < kAutoDetachIdle || HasActiveSocketDebugState()) {
+		return;
+	}
+	_emu->StopDebugger();
+	_socketStartedDebugger = false;
+	MessageManager::Log("[Socket] Auto-detached debugger: no socket client for 3s");
+}
+
 void SocketServer::ServerLoop() {
 	vector<struct pollfd> pfds;
 	pfds.push_back({ _serverFd, POLLIN, 0 });
@@ -666,6 +823,11 @@ void SocketServer::ServerLoop() {
 			UpdateStatusFile();
 			lastStatusUpdate = now;
 		}
+
+#ifdef __ANDROID__
+		// Android only: desktop debugger windows can share a socket-attached debugger.
+		MaybeAutoDetachDebugger(pfds.size() - 1);
+#endif
 
 		if (ret == 0) continue; // Timeout, check _running flag
 
@@ -692,26 +854,12 @@ void SocketServer::ServerLoop() {
 			if (pfds[i].revents & POLLIN) {
 				if (!HandleClient(pfds[i].fd)) {
 					// Connection should be closed
-					close(pfds[i].fd);
-
-					// Remove from event clients if it was subscribed
-					{
-						auto lock = _eventLock.AcquireSafe();
-						_eventSubscriptions.erase(pfds[i].fd);
-					}
-
+					CloseClient(pfds[i].fd);
 					pfds.erase(pfds.begin() + i);
 					continue;
 				}
 			} else if (pfds[i].revents & (POLLERR | POLLHUP | POLLNVAL)) {
-				close(pfds[i].fd);
-
-				// Remove from event clients
-				{
-					auto lock = _eventLock.AcquireSafe();
-					_eventSubscriptions.erase(pfds[i].fd);
-				}
-
+				CloseClient(pfds[i].fd);
 				pfds.erase(pfds.begin() + i);
 				continue;
 			}
@@ -721,8 +869,37 @@ void SocketServer::ServerLoop() {
 
 	// Cleanup remaining
 	for (size_t i = 1; i < pfds.size(); i++) {
-		close(pfds[i].fd);
+		CloseClient(pfds[i].fd);
 	}
+}
+
+void SocketServer::CloseClient(int clientFd) {
+	// Registrations are keyed by descriptor too: forget the agent on
+	// disconnect so the count stays accurate in long sessions and a reused
+	// descriptor does not inherit a departed agent's identity.
+	{
+		auto agentLock = _agentLock.AcquireSafe();
+		_registeredAgents.erase(clientFd);
+	}
+
+	// Drop the event subscription before the descriptor number can be reused.
+	// BroadcastEvent writes to subscribed descriptors from the emulation thread
+	// while holding _eventLock; closing first let it write events into whatever
+	// socket or file next received this descriptor number.
+	auto lock = _eventLock.AcquireSafe();
+	_eventSubscriptions.erase(clientFd);
+	close(clientFd);
+}
+
+bool SocketServer::WriteClientResponse(int clientFd, const string& data) {
+	// Subscribed clients also receive events from the emulation thread.  Hold
+	// _eventLock so an event line cannot be spliced into a response that needs
+	// several partial writes (e.g. a base64 screenshot).
+	auto lock = _eventLock.AcquireSafe();
+	if (_eventSubscriptions.find(clientFd) == _eventSubscriptions.end()) {
+		lock.Release();
+	}
+	return WriteAll(clientFd, data);
 }
 
 bool SocketServer::HandleClient(int clientFd) {
@@ -737,7 +914,7 @@ bool SocketServer::HandleClient(int clientFd) {
 			response.error = readError;
 			response.errorCode = SocketErrorCode::ConnectionError;
 			string responseJson = response.ToJson() + "\n";
-			if (!WriteAll(clientFd, responseJson)) {
+			if (!WriteClientResponse(clientFd, responseJson)) {
 				return false; // Failure to write error response, close connection
 			}
 		}
@@ -753,7 +930,7 @@ bool SocketServer::HandleClient(int clientFd) {
 		response.error = parseError.empty() ? "Invalid request" : parseError;
 		response.errorCode = SocketErrorCode::InvalidRequest;
 		string responseJson = response.ToJson() + "\n";
-		WriteAll(clientFd, responseJson);
+		WriteClientResponse(clientFd, responseJson);
 		return true; // Keep open, maybe next command is valid
 	}
 
@@ -766,7 +943,7 @@ bool SocketServer::HandleClient(int clientFd) {
 		response.error = validationError;
 		response.errorCode = validationErrorCode;
 		string responseJson = response.ToJson() + "\n";
-		WriteAll(clientFd, responseJson);
+		WriteClientResponse(clientFd, responseJson);
 		return true; // Keep open, validation errors are retryable
 	}
 
@@ -780,6 +957,8 @@ bool SocketServer::HandleClient(int clientFd) {
 	}
 
 	SocketResponse response;
+	_lastClientActivity = std::chrono::steady_clock::now();
+	const bool debuggerBefore = _emu && _emu->IsDebugging();
 	if (handler) {
 		try {
 			response = handler(_emu, cmd);
@@ -793,6 +972,13 @@ bool SocketServer::HandleClient(int clientFd) {
 			response.error = "Unknown internal error";
 			response.errorCode = SocketErrorCode::InternalError;
 			response.retryable = false;
+		}
+		if(_emu) {
+			if(!debuggerBefore && _emu->IsDebugging()) {
+				_socketStartedDebugger = true;
+			} else if(!_emu->IsDebugging()) {
+				_socketStartedDebugger = false;
+			}
 		}
 	} else {
 		response.success = false;
@@ -817,6 +1003,11 @@ bool SocketServer::HandleClient(int clientFd) {
 		entry.timestamp = timeStr;
 		entry.errorCode = response.errorCode;
 		entry.latencyUs = latencyUs;
+		entry.seq = ++_commandHistorySeq;
+		entry.frame = (_emu && _emu->IsRunning()) ? _emu->GetFrameCount() : 0;
+		entry.timeMs = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+		entry.success = response.success;
+		entry.paramsJson = SummarizeParams(cmd);
 
 		_commandHistory.push_back(entry);
 		while (_commandHistory.size() > _commandHistoryMaxSize) {
@@ -825,7 +1016,7 @@ bool SocketServer::HandleClient(int clientFd) {
 	}
 
 	string responseJson = response.ToJson() + "\n";
-	WriteAll(clientFd, responseJson);
+	WriteClientResponse(clientFd, responseJson);
 
 	// If the command was SUBSCRIBE, we definitely keep it open,
 	// but generally we keep all open now until they disconnect.
@@ -931,15 +1122,7 @@ SocketResponse SocketServer::HandleState(Emulator* emu, const SocketCommand& cmd
 	ss << "\"frame\":" << emu->GetFrameCount() << ",";
 	ss << "\"fps\":" << fixed << setprecision(2) << emu->GetFps() << ",";
 	ss << "\"consoleType\":" << static_cast<int>(emu->GetConsoleType());
-
-	// If debugging, get more state
-	if (emu->IsDebugging()) {
-		auto dbg = emu->GetDebugger(false);
-		if (dbg.GetDebugger()) {
-			// Could add breakpoint count, etc.
-			ss << ",\"debugging\":true";
-		}
-	}
+	ss << ",\"debugging\":" << (emu->IsDebugging() ? "true" : "false");
 
 	SaveLoadResult lastSave;
 	SaveLoadResult lastLoad;
@@ -982,8 +1165,10 @@ SocketResponse SocketServer::HandleHealth(Emulator* emu, const SocketCommand& cm
 	string pcValue = "null";
 	CpuType cpuType = CpuType::Snes;
 
-	if(running) {
-		auto dbg = emu->GetDebugger(true);
+	// HEALTH must remain observational. Only include debugger-backed PC and
+	// disassembly details when a debugger was already active.
+	if(running && debugging) {
+		auto dbg = emu->GetDebugger(false);
 		if(dbg.GetDebugger()) {
 			auto cpuTypes = emu->GetCpuTypes();
 			if(!cpuTypes.empty()) {
@@ -1063,13 +1248,99 @@ SocketResponse SocketServer::HandleHealth(Emulator* emu, const SocketCommand& cm
 	return resp;
 }
 
+static bool ParseWaitParams(const SocketCommand& cmd, uint32_t defaultTimeoutMs, bool& wait, uint32_t& timeoutMs, SocketResponse& resp) {
+	wait = false;
+	timeoutMs = defaultTimeoutMs;
+	auto waitIt = cmd.params.find("wait");
+	if(waitIt != cmd.params.end()) {
+		wait = ParseBoolValue(waitIt->second);
+	}
+	auto timeoutIt = cmd.params.find("timeout_ms");
+	if(timeoutIt != cmd.params.end()) {
+		try {
+			size_t idx = 0;
+			unsigned long parsed = std::stoul(timeoutIt->second, &idx, 10);
+			if(idx != timeoutIt->second.size() || parsed == 0 || parsed > 60000) {
+				resp.success = false;
+				resp.error = "timeout_ms must be between 1 and 60000";
+				resp.errorCode = SocketErrorCode::InvalidParameter;
+				return false;
+			}
+			timeoutMs = static_cast<uint32_t>(parsed);
+		} catch(...) {
+			resp.success = false;
+			resp.error = "Invalid timeout_ms parameter";
+			resp.errorCode = SocketErrorCode::InvalidParameter;
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool WaitUntilPaused(Emulator* emu, uint32_t timeoutMs, SocketResponse& resp) {
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+	while(!emu->IsPaused()) {
+		if(!emu->IsRunning()) {
+			resp.success = false;
+			resp.error = "Emulation stopped while waiting for pause";
+			resp.errorCode = SocketErrorCode::InvalidState;
+			return false;
+		}
+		if(std::chrono::steady_clock::now() >= deadline) {
+			resp.success = false;
+			resp.error = "Emulator did not settle in paused state within " + std::to_string(timeoutMs) + "ms";
+			resp.errorCode = SocketErrorCode::Timeout;
+			resp.retryable = true;
+			return false;
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	return true;
+}
+
+// Shared reply for RESUME/STEP/FRAME. These replace the debugger's step request,
+// so they only run while the emulation thread is held stopped and already paused.
+static bool ApplyDebugControlResult(DebugControlResult result, SocketResponse& resp) {
+	switch(result) {
+		case DebugControlResult::Ok:
+			return true;
+
+		case DebugControlResult::NotPaused:
+			resp.success = false;
+			resp.error = "Emulator is not paused; send PAUSE first";
+			resp.errorCode = SocketErrorCode::InvalidState;
+			return false;
+
+		case DebugControlResult::Timeout:
+			resp.success = false;
+			resp.error = "Emulation thread did not stop within " + std::to_string(DebugBreakHelper::DefaultTimeoutMs) + "ms; request cancelled";
+			resp.errorCode = SocketErrorCode::Timeout;
+			resp.retryable = true;
+			return false;
+	}
+	return false;
+}
+
 SocketResponse SocketServer::HandlePause(Emulator* emu, const SocketCommand& cmd) {
 	SocketResponse resp;
+	bool wait = false;
+	uint32_t timeoutMs = DebugBreakHelper::DefaultTimeoutMs;
+	if(!ParseWaitParams(cmd, DebugBreakHelper::DefaultTimeoutMs, wait, timeoutMs, resp)) {
+		return resp;
+	}
+	if(wait && emu->IsPaused()) {
+		resp.success = true;
+		resp.data = "\"OK\"";
+		return resp;
+	}
 	if(!emu->TryPause()) {
 		resp.success = false;
 		resp.error = "Emulation thread did not respond within 500ms; pause request cancelled";
 		resp.errorCode = SocketErrorCode::Timeout;
 		resp.retryable = true;
+		return resp;
+	}
+	if(wait && !WaitUntilPaused(emu, timeoutMs, resp)) {
 		return resp;
 	}
 	resp.success = true;
@@ -1079,9 +1350,44 @@ SocketResponse SocketServer::HandlePause(Emulator* emu, const SocketCommand& cmd
 
 SocketResponse SocketServer::HandleResume(Emulator* emu, const SocketCommand& cmd) {
 	SocketResponse resp;
-	emu->Resume();
+	auto dbg = emu->GetDebugger();
+	if(Debugger* debugger = dbg.GetDebugger()) {
+		DebugControlResult result = debugger->TryRunIfPaused(DebugBreakHelper::DefaultTimeoutMs);
+		if(result == DebugControlResult::NotPaused) {
+			// Resuming a running emulator is a no-op, not a failure.
+			resp.success = true;
+			resp.data = "\"NOT_PAUSED\"";
+			return resp;
+		}
+		if(!ApplyDebugControlResult(result, resp)) {
+			return resp;
+		}
+	} else if(!emu->IsPaused()) {
+		resp.success = true;
+		resp.data = "\"NOT_PAUSED\"";
+		return resp;
+	} else {
+		emu->Resume();
+	}
 	resp.success = true;
 	resp.data = "\"OK\"";
+	return resp;
+}
+
+// Handheld/agents: GAMESTATE/SPRITES/etc. call GetDebugger(true) and leave the
+// debugger attached, which tanks RG353P FPS. Allow an explicit detach without
+// resetting the game.
+SocketResponse SocketServer::HandleStopDebugger(Emulator* emu, const SocketCommand& cmd) {
+	SocketResponse resp;
+	const bool wasDebugging = emu->IsDebugging();
+	if(wasDebugging) {
+		emu->StopDebugger();
+	}
+	resp.success = true;
+	stringstream ss;
+	ss << "{\"wasDebugging\":" << (wasDebugging ? "true" : "false")
+		<< ",\"debugging\":" << (emu->IsDebugging() ? "true" : "false") << "}";
+	resp.data = ss.str();
 	return resp;
 }
 
@@ -2601,9 +2907,17 @@ SocketResponse SocketServer::HandleScreenshot(Emulator* emu, const SocketCommand
 		return HandleCaptureScreenshot(emu, cmd);
 	}
 
-	// Capture screenshot to PNG stream
+	// Capture screenshot to PNG stream (include active zero-debugger overlay when enabled)
 	std::stringstream pngStream;
-	emu->GetVideoDecoder()->TakeScreenshot(pngStream);
+	vector<uint32_t> overlayPixels;
+	uint32_t overlayW = 0;
+	uint32_t overlayH = 0;
+	if (emu->GetVideoRenderer() && emu->GetVideoRenderer()->GetDebugOverlayMask() != 0
+		&& emu->GetVideoRenderer()->CopyLastFrame(overlayPixels, overlayW, overlayH)) {
+		PNGHelper::WritePNG(pngStream, overlayPixels.data(), overlayW, overlayH, 24);
+	} else {
+		emu->GetVideoDecoder()->TakeScreenshot(pngStream);
+	}
 
 	string pngData = pngStream.str();
 	if (pngData.empty()) {
@@ -2656,6 +2970,51 @@ SocketResponse SocketServer::HandleScreenshot(Emulator* emu, const SocketCommand
 
 	resp.success = true;
 	resp.data = "\"" + encoded + "\"";
+	return resp;
+}
+
+SocketResponse SocketServer::HandleOverlay(Emulator* emu, const SocketCommand& cmd) {
+	SocketResponse resp;
+	VideoRenderer* renderer = emu ? emu->GetVideoRenderer() : nullptr;
+	if (!renderer) {
+		resp.success = false;
+		resp.error = "Video renderer unavailable";
+		resp.errorCode = SocketErrorCode::InternalError;
+		return resp;
+	}
+
+	uint32_t mask = renderer->GetDebugOverlayMask();
+	if (cmd.HasParam("mask")) {
+		try {
+			mask = static_cast<uint32_t>(std::stoul(cmd.GetParam("mask"), nullptr, 0)) & 0x07u;
+		} catch (...) {
+			resp.success = false;
+			resp.error = "Invalid overlay mask";
+			resp.errorCode = SocketErrorCode::InvalidParameter;
+			return resp;
+		}
+	}
+	if (cmd.HasParam("hitboxes")) {
+		if (ParseBoolValue(cmd.GetParam("hitboxes"))) mask |= 0x01u;
+		else mask &= ~0x01u;
+	}
+	if (cmd.HasParam("collision")) {
+		if (ParseBoolValue(cmd.GetParam("collision"))) mask |= 0x02u;
+		else mask &= ~0x02u;
+	}
+	if (cmd.HasParam("grid")) {
+		if (ParseBoolValue(cmd.GetParam("grid"))) mask |= 0x04u;
+		else mask &= ~0x04u;
+	}
+	renderer->SetDebugOverlayMask(mask);
+
+	stringstream ss;
+	ss << "{\"mask\":" << mask
+	   << ",\"hitboxes\":" << ((mask & 0x01u) ? "true" : "false")
+	   << ",\"collision\":" << ((mask & 0x02u) ? "true" : "false")
+	   << ",\"grid\":" << ((mask & 0x04u) ? "true" : "false") << "}";
+	resp.success = true;
+	resp.data = ss.str();
 	return resp;
 }
 
@@ -2990,7 +3349,9 @@ SocketResponse SocketServer::HandleSetInput(Emulator* emu, const SocketCommand& 
 		}
 	}
 
-	// Set the input override via debugger
+	// Set the input override via debugger. INPUT attaches the debugger when
+	// it was not already running; use STOP_DEBUGGER after finite-frame presses
+	// (or mesen2_client press, which auto-detaches) to recover handheld FPS.
 	dbg.GetDebugger()->SetInputOverrides(playerIndex, state, frameCount);
 
 	resp.success = true;
@@ -3165,7 +3526,19 @@ SocketResponse SocketServer::HandleStep(Emulator* emu, const SocketCommand& cmd)
 		stepType = StepType::Step;
 	}
 
-	debugger->Step(cpuType, stepCount, stepType);
+	bool wait = false;
+	uint32_t timeoutMs = DebugBreakHelper::DefaultTimeoutMs;
+	if(!ParseWaitParams(cmd, DebugBreakHelper::DefaultTimeoutMs, wait, timeoutMs, resp)) {
+		return resp;
+	}
+
+	if(!ApplyDebugControlResult(debugger->TryStepIfPaused(cpuType, stepCount, stepType, BreakSource::Unspecified, DebugBreakHelper::DefaultTimeoutMs), resp)) {
+		return resp;
+	}
+
+	if(wait && !WaitUntilPaused(emu, timeoutMs, resp)) {
+		return resp;
+	}
 
 	resp.success = true;
 	resp.data = "\"OK\"";
@@ -3194,23 +3567,36 @@ SocketResponse SocketServer::HandleRunFrame(Emulator* emu, const SocketCommand& 
 		resp.errorCode = SocketErrorCode::InvalidParameter;
 		return resp;
 	}
+	uint32_t defaultWaitMs = std::min<uint32_t>(60000, static_cast<uint32_t>(frameCount) * 50 + DebugBreakHelper::DefaultTimeoutMs);
+	bool wait = false;
+	uint32_t timeoutMs = defaultWaitMs;
+	if(!ParseWaitParams(cmd, defaultWaitMs, wait, timeoutMs, resp)) {
+		return resp;
+	}
 
 	auto dbg = emu->GetDebugger(true);
 	Debugger* debugger = dbg.GetDebugger();
 	if (debugger) {
 		CpuType cpuType = emu->GetCpuTypes()[0];
 		// Step by frames
-		debugger->Step(cpuType, frameCount, StepType::PpuFrame);
+		if(!ApplyDebugControlResult(debugger->TryStepIfPaused(cpuType, frameCount, StepType::PpuFrame, BreakSource::Unspecified, DebugBreakHelper::DefaultTimeoutMs), resp)) {
+			return resp;
+		}
 	} else {
 		if(frameCount != 1) {
 			resp.success = false;
 			resp.error = "Debugger required for multi-frame stepping";
 			return resp;
 		}
-		emu->PauseOnNextFrame();
-		if(emu->IsPaused()) {
-			emu->Resume();
+		if(!ApplyDebugControlResult(emu->IsPaused() ? DebugControlResult::Ok : DebugControlResult::NotPaused, resp)) {
+			return resp;
 		}
+		// Clears the pause flag and pauses again at the end of the next frame.
+		emu->PauseOnNextFrame();
+	}
+
+	if(wait && !WaitUntilPaused(emu, timeoutMs, resp)) {
+		return resp;
 	}
 
 	resp.success = true;
@@ -3469,6 +3855,11 @@ SocketResponse SocketServer::HandleSpeed(Emulator* emu, const SocketCommand& cmd
 	}
 
 	settings->SetEmulationConfig(config);
+
+#ifdef __ANDROID__
+	// Match R2 hold-to-turbo: mute + skip resample when Workshop sets SPEED≠1x.
+	settings->SetFlagState(EmulationFlags::Turbo, multiplier != 1.0);
+#endif
 
 	resp.success = true;
 	resp.data = "\"OK\"";
@@ -4078,8 +4469,40 @@ static bool ParseJsonObject(const string& json, unordered_map<string, string>& o
 			if(!ParseJsonString(json, index, value, error)) {
 				return false;
 			}
-		} else if(c == '{' || c == '[') {
-			error = "Nested JSON values are not supported";
+		} else if(c == '[') {
+			size_t start = index;
+			int bracketDepth = 0;
+			bool inString = false;
+			while(index < json.size()) {
+				char ch = json[index++];
+				if(inString) {
+					if(ch == '\\') {
+						if(index >= json.size()) {
+							error = "Unexpected end of escape sequence in array";
+							return false;
+						}
+						index++;
+					} else if(ch == '"') {
+						inString = false;
+					}
+				} else if(ch == '"') {
+					inString = true;
+				} else if(ch == '[') {
+					bracketDepth++;
+				} else if(ch == ']') {
+					bracketDepth--;
+					if(bracketDepth == 0) {
+						break;
+					}
+				}
+			}
+			if(bracketDepth != 0 || inString) {
+				error = "Unterminated JSON array value";
+				return false;
+			}
+			value = json.substr(start, index - start);
+		} else if(c == '{') {
+			error = "Nested JSON object values are not supported";
 			return false;
 		} else {
 			size_t start = index;
@@ -5036,14 +5459,26 @@ SocketResponse SocketServer::HandleBatch(Emulator* emu, const SocketCommand& cmd
 			break;
 		}
 
-		// Find matching closing brace
+		// Find matching closing brace (ignoring braces inside quoted strings)
 		int braceCount = 1;
+		bool inSubString = false;
 		size_t start = pos;
 		pos++;
 		while (pos < commandsJson.size() && braceCount > 0) {
-			if (commandsJson[pos] == '{') braceCount++;
-			else if (commandsJson[pos] == '}') braceCount--;
-			pos++;
+			char ch = commandsJson[pos++];
+			if (inSubString) {
+				if (ch == '\\' && pos < commandsJson.size()) {
+					pos++;
+				} else if (ch == '"') {
+					inSubString = false;
+				}
+			} else if (ch == '"') {
+				inSubString = true;
+			} else if (ch == '{') {
+				braceCount++;
+			} else if (ch == '}') {
+				braceCount--;
+			}
 		}
 
 		if (braceCount != 0) {
@@ -5077,6 +5512,7 @@ SocketResponse SocketServer::HandleBatch(Emulator* emu, const SocketCommand& cmd
 
 		subParams.erase(typeIt);
 		subCmd.params = std::move(subParams);
+		subCmd.clientFd = cmd.clientFd;
 		subCommands.push_back(std::move(subCmd));
 	}
 
@@ -5097,32 +5533,48 @@ SocketResponse SocketServer::HandleBatch(Emulator* emu, const SocketCommand& cmd
 		if (i > 0) ss << ",";
 
 		SocketResponse subResp;
-		if (subCmd.type == "PING") subResp = HandlePing(emu, subCmd);
+		string validationError;
+		SocketErrorCode validationCode = SocketErrorCode::None;
+		if (!ValidateCommand(subCmd, validationError, validationCode)) {
+			subResp.success = false;
+			subResp.error = validationError;
+			subResp.errorCode = validationCode;
+		} else if (subCmd.type == "PING") subResp = HandlePing(emu, subCmd);
 		else if (subCmd.type == "STATE") subResp = HandleState(emu, subCmd);
 		else if (subCmd.type == "HEALTH") subResp = HandleHealth(emu, subCmd);
 		else if (subCmd.type == "PAUSE") subResp = HandlePause(emu, subCmd);
 		else if (subCmd.type == "RESUME") subResp = HandleResume(emu, subCmd);
+		else if (subCmd.type == "STOP_DEBUGGER") subResp = HandleStopDebugger(emu, subCmd);
 		else if (subCmd.type == "RESET") subResp = HandleReset(emu, subCmd);
 		else if (subCmd.type == "LOADROM") subResp = HandleLoadRom(emu, subCmd);
+		else if (subCmd.type == "LOG") subResp = HandleEmuLog(emu, subCmd);
 		else if (subCmd.type == "READ") subResp = HandleRead(emu, subCmd);
 		else if (subCmd.type == "READ16") subResp = HandleRead16(emu, subCmd);
 		else if (subCmd.type == "WRITE") subResp = HandleWrite(emu, subCmd);
 		else if (subCmd.type == "WRITE16") subResp = HandleWrite16(emu, subCmd);
 		else if (subCmd.type == "READBLOCK") subResp = HandleReadBlock(emu, subCmd);
+		else if (subCmd.type == "READBLOCK_BINARY") subResp = HandleReadBlockBinary(emu, subCmd);
 		else if (subCmd.type == "WRITEBLOCK") subResp = HandleWriteBlock(emu, subCmd);
 		else if (subCmd.type == "MEMORY_SIZE") subResp = HandleMemorySize(emu, subCmd);
 		else if (subCmd.type == "SAVESTATE") subResp = HandleSaveState(emu, subCmd);
 		else if (subCmd.type == "SAVESTATE_LABEL") subResp = HandleSaveStateLabel(emu, subCmd);
 		else if (subCmd.type == "LOADSTATE") subResp = HandleLoadState(emu, subCmd);
 		else if (subCmd.type == "SCREENSHOT") subResp = HandleScreenshot(emu, subCmd);
+		else if (subCmd.type == "RECORD") subResp = HandleRecord(emu, subCmd);
+		else if (subCmd.type == "OVERLAY") subResp = HandleOverlay(emu, subCmd);
 		else if (subCmd.type == "CPU") subResp = HandleGetCpuState(emu, subCmd);
+		else if (subCmd.type == "INPUT") subResp = HandleSetInput(emu, subCmd);
 		else if (subCmd.type == "EVAL") subResp = HandleEval(emu, subCmd);
 		else if (subCmd.type == "SET_PC") subResp = HandleSetPc(emu, subCmd);
 		else if (subCmd.type == "STATEINSPECT") subResp = HandleStateInspector(emu, subCmd);
 		else if (subCmd.type == "DISASM") subResp = HandleDisasm(emu, subCmd);
 		else if (subCmd.type == "STEP") subResp = HandleStep(emu, subCmd);
 		else if (subCmd.type == "FRAME") subResp = HandleRunFrame(emu, subCmd);
+		else if (subCmd.type == "CALLSTACK") subResp = HandleCallstack(emu, subCmd);
+		else if (subCmd.type == "OSD") subResp = HandleOsd(emu, subCmd);
 		else if (subCmd.type == "ROMINFO") subResp = HandleRomInfo(emu, subCmd);
+		else if (subCmd.type == "CHEAT") subResp = HandleCheat(emu, subCmd);
+		else if (subCmd.type == "SPEED") subResp = HandleSpeed(emu, subCmd);
 		else if (subCmd.type == "BREAKPOINT") subResp = HandleBreakpoint(emu, subCmd);
 		else if (subCmd.type == "LABELS") subResp = HandleLabels(emu, subCmd);
 		else if (subCmd.type == "SEARCH") subResp = HandleSearch(emu, subCmd);
@@ -5130,6 +5582,19 @@ SocketResponse SocketServer::HandleBatch(Emulator* emu, const SocketCommand& cmd
 		else if (subCmd.type == "DIFF") subResp = HandleDiff(emu, subCmd);
 		else if (subCmd.type == "TRACE") subResp = HandleTrace(emu, subCmd);
 		else if (subCmd.type == "LOGPOINT") subResp = HandleLogpoint(emu, subCmd);
+		else if (subCmd.type == "P_WATCH") subResp = HandlePWatch(emu, subCmd);
+		else if (subCmd.type == "P_LOG") subResp = HandlePLog(emu, subCmd);
+		else if (subCmd.type == "P_ASSERT") subResp = HandlePAssert(emu, subCmd);
+		else if (subCmd.type == "MEM_WATCH_WRITES") subResp = HandleMemWatchWrites(emu, subCmd);
+		else if (subCmd.type == "MEM_BLAME") subResp = HandleMemBlame(emu, subCmd);
+		else if (subCmd.type == "STACK_RETADDR") subResp = HandleStackRetaddr(emu, subCmd);
+		else if (subCmd.type == "SYMBOLS_LOAD") subResp = HandleSymbolsLoad(emu, subCmd);
+		else if (subCmd.type == "SYMBOLS_RELOAD") subResp = HandleSymbolsReload(emu, subCmd);
+		else if (subCmd.type == "SYMBOLS_RESOLVE") subResp = HandleSymbolsResolve(emu, subCmd);
+		else if (subCmd.type == "GAMESTATE") subResp = HandleGameState(emu, subCmd);
+		else if (subCmd.type == "SPRITES") subResp = HandleSprites(emu, subCmd);
+		else if (subCmd.type == "CAMERA") subResp = HandleCamera(emu, subCmd);
+		else if (subCmd.type == "MOVIE") subResp = HandleMovie(emu, subCmd);
 		else if (subCmd.type == "SUBSCRIBE") subResp = HandleSubscribe(emu, subCmd);
 		else if (subCmd.type == "DEBUG_LOG") subResp = HandleDebugLog(emu, subCmd);
 		else if (subCmd.type == "DRAW_PATH") subResp = HandleDrawPath(emu, subCmd);
@@ -5137,6 +5602,7 @@ SocketResponse SocketServer::HandleBatch(Emulator* emu, const SocketCommand& cmd
 		else {
 			subResp.success = false;
 			subResp.error = "Unknown command or not allowed in BATCH: " + subCmd.type;
+			subResp.errorCode = SocketErrorCode::CommandNotFound;
 		}
 
 		if (!subResp.success) {
@@ -5151,6 +5617,12 @@ SocketResponse SocketServer::HandleBatch(Emulator* emu, const SocketCommand& cmd
 		}
 		if (!subResp.error.empty()) {
 			ss << ",\"error\":\"" << JsonEscape(subResp.error) << "\"";
+		}
+		if (subResp.errorCode != SocketErrorCode::None) {
+			ss << ",\"errorCode\":" << static_cast<int>(subResp.errorCode);
+		}
+		if (subResp.retryable) {
+			ss << ",\"retryable\":true";
 		}
 		ss << "}";
 	}
@@ -5368,6 +5840,7 @@ SocketResponse SocketServer::HandleLogpoint(Emulator* emu, const SocketCommand& 
 		}
 
 		_logpoints.push_back(lp);
+		_hasLogpoints.store(true, std::memory_order_relaxed);
 		resp.success = true;
 		resp.data = "{\"id\":" + std::to_string(lp.id) + "}";
 	} else if (action == "remove") {
@@ -5382,6 +5855,7 @@ SocketResponse SocketServer::HandleLogpoint(Emulator* emu, const SocketCommand& 
 		auto it = std::remove_if(_logpoints.begin(), _logpoints.end(), [id](const SocketLogpoint& lp) { return lp.id == id; });
 		if (it != _logpoints.end()) {
 			_logpoints.erase(it, _logpoints.end());
+			_hasLogpoints.store(!_logpoints.empty(), std::memory_order_relaxed);
 			resp.success = true;
 		} else {
 			resp.success = false;
@@ -5559,6 +6033,12 @@ SocketResponse SocketServer::HandleSubscribe(Emulator* emu, const SocketCommand&
 	}
 
 	return resp;
+}
+
+bool SocketServer::HasEventSubscribers()
+{
+	auto lock = _eventLock.AcquireSafe();
+	return !_eventSubscriptions.empty();
 }
 
 void SocketServer::BroadcastEvent(string eventType, string data) {
@@ -5867,6 +6347,7 @@ SocketResponse SocketServer::HandleMemWatchWrites(Emulator* emu, const SocketCom
 
 		_memoryWatches.push_back(watch);
 		_memoryWriteLog[newId] = std::deque<MemoryWriteRecord>();
+		_hasMemoryWatches.store(true, std::memory_order_relaxed);
 
 		stringstream ss;
 		ss << "{\"watch_id\":" << newId;
@@ -5894,6 +6375,7 @@ SocketResponse SocketServer::HandleMemWatchWrites(Emulator* emu, const SocketCom
 		if (it != _memoryWatches.end()) {
 			_memoryWatches.erase(it);
 			_memoryWriteLog.erase(watchId);
+			_hasMemoryWatches.store(!_memoryWatches.empty(), std::memory_order_relaxed);
 			resp.success = true;
 			resp.data = "\"OK\"";
 		} else {
@@ -5930,6 +6412,7 @@ SocketResponse SocketServer::HandleMemWatchWrites(Emulator* emu, const SocketCom
 		auto lock = _memoryWatchLock.AcquireSafe();
 		_memoryWatches.clear();
 		_memoryWriteLog.clear();
+		_hasMemoryWatches.store(false, std::memory_order_relaxed);
 		resp.success = true;
 		resp.data = "\"OK\"";
 	}
@@ -6050,7 +6533,7 @@ SocketResponse SocketServer::HandleStackRetaddr(Emulator* emu, const SocketComma
 		return resp;
 	}
 
-	auto dbg = emu->GetDebugger(false);
+	auto dbg = emu->GetDebugger(true);
 	if (!dbg.GetDebugger()) {
 		resp.success = false;
 		resp.error = "Debugger not available";
@@ -6828,6 +7311,7 @@ SocketResponse SocketServer::HandleHelp(Emulator* emu, const SocketCommand& cmd)
 			{"HEALTH", "Detailed health check with PC and disasm sample", "", "{\"type\":\"HEALTH\"}"},
 			{"PAUSE", "Pause emulation", "", "{\"type\":\"PAUSE\"}"},
 			{"RESUME", "Resume emulation", "", "{\"type\":\"RESUME\"}"},
+			{"STOP_DEBUGGER", "Detach debugger without resetting the game", "", "{\"type\":\"STOP_DEBUGGER\"}"},
 			{"RESET", "Reset the emulator", "", "{\"type\":\"RESET\"}"},
 			{"LOADROM", "Load ROM from path", "path, patch (optional), stop (optional), powercycle (optional)", "{\"type\":\"LOADROM\",\"path\":\"/path/to/rom.sfc\"}"},
 			{"OFFER_ROM", "Offer a new ROM to the player (UI banner: Load now / Later); replaces any pending offer", "path, label (optional), notes (optional)", "{\"type\":\"OFFER_ROM\",\"path\":\"/path/to/rom.sfc\",\"label\":\"v10\"}"},
@@ -6852,9 +7336,10 @@ SocketResponse SocketServer::HandleHelp(Emulator* emu, const SocketCommand& cmd)
 			{"BREAKPOINT", "Manage breakpoints", "action (add/list/remove/enable/disable/clear), addr, bptype, condition", "{\"type\":\"BREAKPOINT\",\"action\":\"add\",\"addr\":\"0x008000\",\"bptype\":\"exec\"}"},
 			{"TRACE", "Get or control execution trace log", "action (start/stop/status/clear) or count/offset; format/condition/labels/indent", "{\"type\":\"TRACE\",\"action\":\"start\",\"clear\":\"true\"}"},
 			{"BATCH", "Execute multiple commands at once", "commands (JSON array as string)", "{\"type\":\"BATCH\",\"commands\":\"[{\\\"type\\\":\\\"PING\\\"}]\"}"},
-			{"SCREENSHOT", "Capture screen as base64 PNG, or write it to a file", "path (optional, absolute .png), camera (optional, frame through CAMERA), overwrite (optional)", "{\"type\":\"SCREENSHOT\",\"path\":\"/tmp/shot.png\",\"camera\":\"true\"}"},
+			{"SCREENSHOT", "Capture screen as base64 PNG, or write it to a file (includes active OVERLAY when camera=false)", "path (optional, absolute .png), camera (optional, frame through CAMERA), overwrite (optional)", "{\"type\":\"SCREENSHOT\",\"path\":\"/tmp/shot.png\",\"camera\":\"true\"}"},
 			{"CAMERA", "Virtual capture camera for recordings, screenshots and LIVE (never changes game state)", "action (get/set/pan/reset); set: mode (full/manual/follow), width, height, x, y, zoom, clamp, filter (nearest/bilinear), smoothing, deadzone_x, deadzone_y, follow_x, follow_y, scroll_x, scroll_y, offset_x, offset_y, memtype, size; pan: x, y, zoom, frames, ease (smooth/linear)", "{\"type\":\"CAMERA\",\"action\":\"set\",\"mode\":\"follow\",\"width\":\"1280\",\"height\":\"720\",\"zoom\":\"2\",\"follow_x\":\"0x7E0022\",\"follow_y\":\"0x7E0020\",\"scroll_x\":\"0x7E00E2\",\"scroll_y\":\"0x7E00E8\"}"},
-			{"RECORD", "Record video (AVI/GIF, with audio) or audio (WAV) to a file", "action (start/stop/status); start: path (absolute), kind (avi/gif/wav, default from extension), codec (zmbv/cscd/raw), compression, camera, system_hud, input_hud, overwrite; stop: kind (video/audio/all)", "{\"type\":\"RECORD\",\"action\":\"start\",\"path\":\"/tmp/clip.avi\",\"camera\":\"true\"}"},
+			{"RECORD", "Record video (.mp4 on Android, .avi/.gif), replay ring, or audio (.wav) to a file", "action (start/stop/status/replay_start/replay_stop/replay_dump); start: path (absolute), kind (mp4/avi/gif/wav, default from extension), codec (zmbv/cscd/raw), compression, camera, system_hud, input_hud, overwrite; replay_start: seconds, input_hud; replay_dump: path, overwrite; stop: kind (video/audio/all)", "{\"type\":\"RECORD\",\"action\":\"start\",\"path\":\"/tmp/clip.avi\",\"camera\":\"true\"}"},
+			{"OVERLAY", "Toggle zero-debugger WRAM debug overlay (hitboxes, dungeon collision, 16x16 grid)", "mask (0-7), hitboxes, collision, grid", "{\"type\":\"OVERLAY\",\"hitboxes\":\"true\"}"},
 			{"MOVIE", "Record or play a Mesen input movie (.mmo); input_row is the movie row of the next frame", "action (status/record/play/stop); record: path (absolute .mmo), from (current/save/power, default current), author, description, overwrite; play: path (absolute .mmo), pause (default true)", "{\"type\":\"MOVIE\",\"action\":\"play\",\"path\":\"/tmp/run.mmo\",\"pause\":\"true\"}"},
 			{"LIVE", "Stream camera video (BGRA) and audio (s16le stereo) to named pipes for an external encoder", "action (start/stop/status); start: video (FIFO path), audio (FIFO path, optional), every (frame interval)", "{\"type\":\"LIVE\",\"action\":\"start\",\"video\":\"/tmp/live/video.fifo\",\"audio\":\"/tmp/live/audio.fifo\"}"},
 			{"PROJECT", "Show the yaze project (.yaze) the ROM was loaded from; load one with LOADROM path=<file>.yaze", "", "{\"type\":\"PROJECT\"}"},
@@ -6912,12 +7397,12 @@ SocketResponse SocketServer::HandleHelp(Emulator* emu, const SocketCommand& cmd)
 
 	// List all commands
 	static const vector<string> commands = {
-		"PING", "STATE", "HEALTH", "PAUSE", "RESUME", "RESET", "FRAME", "STEP",
+		"PING", "STATE", "HEALTH", "PAUSE", "RESUME", "STOP_DEBUGGER", "RESET", "FRAME", "STEP",
 		"OFFER_ROM", "OFFER_ROM_STATUS", "OFFER_ROM_CLEAR", "LOAD_ROM_LIVE", "LOG",
 		"READ", "READ16", "READBLOCK", "READBLOCK_BINARY", "WRITE", "WRITE16", "WRITEBLOCK",
 		"MEMORY_SIZE",
 		"CPU", "EVAL", "SET_PC", "DISASM", "BREAKPOINT", "TRACE", "BATCH",
-		"SCREENSHOT", "SAVESTATE", "SAVESTATE_LABEL", "LOADSTATE",
+		"SCREENSHOT", "RECORD", "OVERLAY", "SAVESTATE", "SAVESTATE_LABEL", "LOADSTATE",
 		"SNAPSHOT", "DIFF", "SEARCH", "LABELS",
 		"P_WATCH", "P_LOG", "P_ASSERT",
 		"DEBUG_LOG",
@@ -6927,7 +7412,7 @@ SocketResponse SocketServer::HandleHelp(Emulator* emu, const SocketCommand& cmd)
 		"ROMINFO", "SPEED", "REWIND", "CHEAT", "INPUT",
 		"STATEINSPECT", "LOGPOINT", "SUBSCRIBE", "EXEC_LUA", "LOADSCRIPT", "HELP",
 		"GAMESTATE", "SPRITES", "VIDEO_RECORD",
-		"CAMERA", "RECORD", "MOVIE", "LIVE", "PROJECT"
+		"CAMERA", "MOVIE", "LIVE", "PROJECT"
 	};
 
 	stringstream ss;
@@ -7005,24 +7490,23 @@ SocketResponse SocketServer::HandleGameState(Emulator* emu, const SocketCommand&
 		return resp;
 	}
 
-	auto dbg = emu->GetDebugger(false);
-	if (!dbg.GetDebugger()) {
+	ConsoleMemoryInfo workRam = emu->GetMemory(MemoryType::SnesWorkRam);
+	if (!workRam.Memory || workRam.Size < 0x20000) {
 		resp.success = false;
-		resp.error = "Debugger not available";
+		resp.error = "SNES work RAM is unavailable";
 		return resp;
 	}
-
-	MemoryDumper* dumper = dbg.GetDebugger()->GetMemoryDumper();
+	auto* workRamBytes = static_cast<uint8_t*>(workRam.Memory);
 
 	// Helper to read a byte
-	auto readByte = [dumper](uint32_t addr) -> uint8_t {
-		return dumper->GetMemoryValue(MemoryType::SnesMemory, addr);
+	auto readByte = [workRamBytes](uint32_t addr) -> uint8_t {
+		return workRamBytes[addr & 0x1FFFF];
 	};
 
 	// Helper to read a word (little-endian)
-	auto readWord = [dumper](uint32_t addrLow) -> uint16_t {
-		uint8_t lo = dumper->GetMemoryValue(MemoryType::SnesMemory, addrLow);
-		uint8_t hi = dumper->GetMemoryValue(MemoryType::SnesMemory, addrLow + 1);
+	auto readWord = [readByte](uint32_t addrLow) -> uint16_t {
+		uint8_t lo = readByte(addrLow);
+		uint8_t hi = readByte(addrLow + 1);
 		return lo | (hi << 8);
 	};
 
@@ -7113,14 +7597,13 @@ SocketResponse SocketServer::HandleSprites(Emulator* emu, const SocketCommand& c
 		return resp;
 	}
 
-	auto dbg = emu->GetDebugger(false);
-	if (!dbg.GetDebugger()) {
+	ConsoleMemoryInfo workRam = emu->GetMemory(MemoryType::SnesWorkRam);
+	if (!workRam.Memory || workRam.Size < 0x20000) {
 		resp.success = false;
-		resp.error = "Debugger not available";
+		resp.error = "SNES work RAM is unavailable";
 		return resp;
 	}
-
-	MemoryDumper* dumper = dbg.GetDebugger()->GetMemoryDumper();
+	auto* workRamBytes = static_cast<uint8_t*>(workRam.Memory);
 
 	// Parse optional slot filter
 	int slotFilter = -1;
@@ -7137,8 +7620,8 @@ SocketResponse SocketServer::HandleSprites(Emulator* emu, const SocketCommand& c
 	}
 
 	// Helper to read a byte
-	auto readByte = [dumper](uint32_t addr) -> uint8_t {
-		return dumper->GetMemoryValue(MemoryType::SnesMemory, addr);
+	auto readByte = [workRamBytes](uint32_t addr) -> uint8_t {
+		return workRamBytes[addr & 0x1FFFF];
 	};
 
 	// Read sprites
@@ -7441,42 +7924,86 @@ SocketResponse SocketServer::HandleMetrics(Emulator* emu, const SocketCommand& c
     return resp;
 }
 
+// Compact, bounded copy of request params for COMMAND_HISTORY. Long values
+// (WRITEBLOCK data, base64) are cut so the history stays small.
+string SocketServer::SummarizeParams(const SocketCommand& cmd) {
+	std::vector<std::pair<string, string>> items(cmd.params.begin(), cmd.params.end());
+	std::sort(items.begin(), items.end());
+	string out = "{";
+	bool first = true;
+	for (const auto& kv : items) {
+		string value = kv.second.size() > 96 ? kv.second.substr(0, 96) + "..." : kv.second;
+		string piece = string(first ? "" : ",") + "\"" + JsonEscape(kv.first) + "\":\"" + JsonEscape(value) + "\"";
+		if (out.size() + piece.size() > 480) {
+			out += first ? "\"truncated\":\"1\"" : ",\"truncated\":\"1\"";
+			break;
+		}
+		out += piece;
+		first = false;
+	}
+	return out + "}";
+}
+
 SocketResponse SocketServer::HandleCommandHistory(Emulator* emu, const SocketCommand& cmd) {
     SocketResponse resp;
 
-    auto countIt = cmd.params.find("count");
-    size_t count = 20;
-    if (countIt != cmd.params.end()) {
-        try {
-            count = std::stoul(countIt->second);
-        } catch (...) {}
+    // count: newest N entries (default 20). since=<seq>: entries with seq > since,
+    // oldest first, returned as {"latestSeq","oldestSeq","entries"} so observers
+    // can poll without gaps. Without since the legacy array shape is kept.
+    bool sinceMode = cmd.params.find("since") != cmd.params.end();
+    uint64_t since = 0;
+    size_t count = sinceMode ? 256 : 20;
+    try {
+        if (sinceMode) since = std::stoull(cmd.params.at("since"));
+        auto countIt = cmd.params.find("count");
+        if (countIt != cmd.params.end()) count = std::stoul(countIt->second);
+    } catch (...) {
+        resp.success = false;
+        resp.error = "count and since must be non-negative integers";
+        resp.errorCode = SocketErrorCode::InvalidParameter;
+        return resp;
     }
 
     stringstream ss;
-    ss << "[";
-
+    uint64_t latest = 0, oldest = 0;
     {
         auto lock = _historyLock.AcquireSafe();
-        size_t start = _commandHistory.size() > count ? _commandHistory.size() - count : 0;
-        bool first = true;
-        for (size_t i = start; i < _commandHistory.size(); i++) {
-            if (!first) ss << ",";
-            first = false;
-
+        latest = _commandHistorySeq;
+        oldest = _commandHistory.empty() ? latest + 1 : _commandHistory.front().seq;
+        size_t start = 0;
+        size_t stop = _commandHistory.size();
+        if (sinceMode) {
+            while (start < stop && _commandHistory[start].seq <= since) start++;
+            if (stop - start > count) stop = start + count;
+        } else if (stop > count) {
+            start = stop - count;
+        }
+        ss << "[";
+        for (size_t i = start; i < stop; i++) {
             const auto& entry = _commandHistory[i];
+            if (i != start) ss << ",";
             ss << "{";
             ss << "\"command\":\"" << JsonEscape(entry.command) << "\",";
             ss << "\"timestamp\":\"" << entry.timestamp << "\",";
             ss << "\"errorCode\":" << static_cast<int>(entry.errorCode) << ",";
-            ss << "\"latencyUs\":" << entry.latencyUs;
+            ss << "\"latencyUs\":" << entry.latencyUs << ",";
+            ss << "\"seq\":" << entry.seq << ",";
+            ss << "\"frame\":" << entry.frame << ",";
+            ss << "\"timeMs\":" << entry.timeMs << ",";
+            ss << "\"success\":" << (entry.success ? "true" : "false") << ",";
+            ss << "\"params\":" << (entry.paramsJson.empty() ? "{}" : entry.paramsJson);
             ss << "}";
         }
+        ss << "]";
     }
 
-    ss << "]";
-
     resp.success = true;
-    resp.data = ss.str();
+    if (sinceMode) {
+        resp.data = "{\"latestSeq\":" + std::to_string(latest) + ",\"oldestSeq\":" + std::to_string(oldest) +
+                    ",\"entries\":" + ss.str() + "}";
+    } else {
+        resp.data = ss.str();
+    }
     return resp;
 }
 

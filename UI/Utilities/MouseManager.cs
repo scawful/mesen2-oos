@@ -57,7 +57,7 @@ namespace Mesen.Utilities
 		private bool IsPointerInGameArea(SystemMouseState mouseState)
 		{
 			//Only clicks on the game area give the renderer focus. Controls docked around it (ROM offer
-			//banner, Oracle strip and tools pane) would otherwise lose focus mid-click: buttons never
+			//banner and Oracle strip) would otherwise lose focus mid-click: buttons never
 			//raise Click and text boxes never receive typing.
 			Control area = _renderer.Parent as Control ?? _renderer;
 			PixelPoint topLeft = area.PointToScreen(new Point());

@@ -21,6 +21,7 @@ class MemoryBridge:
         self.memory.update({oc.MODULE: 9, oc.AREA: 0x40 if world else 0x33,
                             oc.SAVED_WORLD: world, oc.WORLD_FLAG: int(world != 0),
                             0x7E02B2: 8, 0x7E00BC: 0x42})
+        self.seed_word(oc.SRAM_ACTIVE_SLOT, 0x0002)  # slot 1 selected
 
     def seed_word(self, address, value):
         self.memory[address] = value & 0xFF

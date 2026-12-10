@@ -41,7 +41,6 @@
 
 		<v:RomOfferBannerView Name="RomOfferBanner" DockPanel.Dock="Top" DataContext="{Binding RomOffer}" />
 		<v:OracleDebugPanelView Name="OracleDebugPanel" DockPanel.Dock="Top" DataContext="{Binding OracleDebugPanel}" />
-		<v:OracleToolsPaneView Name="OracleToolsPane" DockPanel.Dock="Right" DataContext="{Binding OracleDebugPanel}" />
 
 		<Panel Name="RendererPanel" Background="Black">
 			<ContentControl Background="#181818" Content="{Binding RecentGames}" IsVisible="{Binding RecentGames.Visible}" />

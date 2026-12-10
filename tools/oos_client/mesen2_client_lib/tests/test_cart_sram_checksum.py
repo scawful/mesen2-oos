@@ -1,4 +1,7 @@
+import pytest
+
 from mesen2_client_lib.cart_sram import (
+    ActiveSlotError,
     compute_inverse_checksum,
     apply_inverse_checksum,
     validate_inverse_checksum,
@@ -43,4 +46,6 @@ def test_resolve_active_slot_uses_sramoff_table_index_values():
     assert resolve_active_slot(DummyBridge(0x0002)) == 1
     assert resolve_active_slot(DummyBridge(0x0004)) == 2
     assert resolve_active_slot(DummyBridge(0x0006)) == 3
-    assert resolve_active_slot(DummyBridge(0x0000)) == 1
+    for bad in (0x0000, 0x0001, 0x0008, 0xFFFF):
+        with pytest.raises(ActiveSlotError):
+            resolve_active_slot(DummyBridge(bad))

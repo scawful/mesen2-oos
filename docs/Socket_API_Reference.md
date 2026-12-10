@@ -82,18 +82,25 @@ Detailed health check with PC sample.
 Control emulation.
 ```json
 {"type":"PAUSE"}
+{"type":"PAUSE","wait":"true","timeout_ms":"2000"}
 {"type":"RESUME"}
 {"type":"RESET"}
 ```
+`PAUSE` accepts optional `"wait":"true"` (and `"timeout_ms"`) to block until `STATE.paused` settles (`"OK"` immediately if already paused).
+`RESUME` on an emulator that is not paused changes nothing and returns `"data":"NOT_PAUSED"` with `success:true`.
 
 ### FRAME
-Run exactly one frame.
+Run **count** frames (default 1, max 600), then pause again. Optional `"wait":"true"` (and `"timeout_ms"`) blocks until the stepped frame(s) settle in a paused state.
 ```json
 {"type":"FRAME"}
+{"type":"FRAME","count":"4","wait":"true"}
 ```
 
+`FRAME` and `STEP` require a paused emulator (a `PAUSE`, `STEP` or `FRAME` still in flight counts as paused). On a running emulator they return `errorCode` 15 (`InvalidState`); send `PAUSE` first.
+`RESUME`, `STEP` and `FRAME` wait up to 2 seconds for the emulation thread to stop. After that they change nothing and return `errorCode` 10 (`Timeout`) with `retryable:true`.
+
 ### STEP
-Step CPU execution. **count** (optional, default 1): number of steps. **mode** (optional, default `into`): step type.
+Step CPU execution. **count** (optional, default 1): number of steps. **mode** (optional, default `into`): step type. **wait** (optional, default `false`): wait until paused after the step settles.
 
 | mode | Description |
 |------|-------------|
@@ -392,11 +399,20 @@ Get performance metrics and statistics.
 ```
 
 ### COMMAND_HISTORY
-Get recent command history for debugging.
+Get recent command history (last 1000 commands, all clients).
 ```json
 {"type":"COMMAND_HISTORY","count":"20"}
-→ [{"command":"READ","timestamp":"2026-01-24 10:30:45","errorCode":0,"latencyUs":1200},...]
+→ [{"command":"READ","timestamp":"2026-01-24 10:30:45","errorCode":0,"latencyUs":1200,
+    "seq":42,"frame":12345,"timeMs":1795480000123,"success":true,"params":{"addr":"0x7E0010"}},...]
 ```
+Poll without gaps with `since` (entries with `seq` greater than `since`, oldest first; `count` defaults to 256):
+```json
+{"type":"COMMAND_HISTORY","since":"41","count":"1000"}
+→ {"latestSeq":57,"oldestSeq":1,"entries":[{"seq":42,...}]}
+```
+`seq` is monotonic per Mesen process. `oldestSeq > since + 1` means entries were dropped. `params` values are
+cut to 96 characters and the object to about 480. The probe spectator (`tools/oos_client/agent_spectator.py`)
+tags its own reads with `"observer":"spectator"` and filters them out of the agent's command log.
 
 ### LOG_LEVEL
 Control logging verbosity.
@@ -498,6 +514,12 @@ Frames are dropped, never queued without bound, when the reader falls behind.
 → {"success":true,"data":{"active":true,"width":256,"height":224,"pixel_format":"bgra","fps":60.0988,"every":1,"downscale":1,"sample_rate":48000,"channels":2,"sample_format":"s16le","video":{"connected":false,"sent":0,"dropped":0,"bytes":0},"audio":{...}}}
 ```
 `width`/`height` are the streamed size (camera output size / `downscale`).
+`frame_gate: true` (builds from 2026-12-07) means frames skipped by `every` cost
+nothing: the camera frame is rendered only for sent frames, and a stream without
+an `audio` pipe no longer turns on recording-grade audio processing. Older builds
+render every emulated frame while LIVE is on, which slows unthrottled runs.
+The desktop app's Oracle > Spectate Agent Session window streams through LIVE
+(see `docs/agent_spectator.md`).
 A 1280x720 BGRA stream is 220 MB/s; under background QoS a macOS pipe moves far
 less, so large cameras should use `downscale`. When reading the audio pipe with
 ffmpeg, do not use `-use_wallclock_as_timestamps` on it (ffmpeg stops reading).

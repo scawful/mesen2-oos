@@ -42,10 +42,6 @@ private:
 
 	SnesCpuState _state = {};
 	uint32_t _operand = 0;
-	uint32_t _lastExecPc = 0;
-	bool _invalidPcLogged = false;
-	bool _invalidSpLogged = false;
-	bool _invalidRtiLogged = false;
 
 	uint32_t GetProgramAddress(uint16_t addr);
 	uint32_t GetDataAddress(uint16_t addr);
@@ -327,7 +323,7 @@ private:
 	void AddrMode_StkRel();
 	void AddrMode_StkRelIndIdxY();
 	
-	void RunOp();
+	__forceinline void RunOp();
 	__noinline void ProcessHaltedState();
 	__forceinline void CheckForInterrupts();
 

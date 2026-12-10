@@ -1,4 +1,8 @@
+using Avalonia.Controls;
+using Avalonia.Threading;
+using Mesen.Config;
 using Mesen.Interop;
+using Mesen.Windows;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -301,9 +305,9 @@ namespace Mesen.Utilities
 				int flags;
 				int writes = 0;
 				if(profile.FilePath == null) {
-					OraclePanelApplyResult? result = OraclePanelBridge.ApplySaveDataChangesAsync(
+					OraclePanelApplyResult? result = OraclePanelBridge.ApplySaveDataChanges(
 						Array.Empty<OraclePanelValueUpdate>(), Array.Empty<OraclePanelValueUpdate>(), false, profile.Id
-					).Result;
+					);
 					if(result == null) {
 						return OracleActionResult.Fail("No game running.");
 					}
@@ -319,7 +323,8 @@ namespace Mesen.Utilities
 
 				int? slot = OraclePanelBridge.SyncWramSaveToSram();
 				string written = writes > 0 ? $", {writes} raw writes" : "";
-				return OracleActionResult.Ok($"Applied '{profile.Label}': {items} items, {flags} flags{written}; saved to SRAM slot {slot}.");
+				string saved = slot is int s ? $"saved to SRAM slot {s}" : "WRAM only: $701FFE is not a save slot, SRAM not written";
+				return OracleActionResult.Ok($"Applied '{profile.Label}': {items} items, {flags} flags{written}; {saved}.");
 			});
 		}
 
@@ -343,7 +348,9 @@ namespace Mesen.Utilities
 		{
 			return WithPausedEmulation(() => {
 				int? slot = OraclePanelBridge.SyncWramSaveToSram();
-				return OracleActionResult.Ok($"Saved WRAM $7EF000-$7EF4FF to SRAM slot {slot} (main + mirror).");
+				return slot is int s
+					? OracleActionResult.Ok($"Saved WRAM $7EF000-$7EF4FF to SRAM slot {s} (main + mirror).")
+					: OracleActionResult.Fail("$701FFE does not name a save slot (expected 2/4/6); SRAM not written.");
 			});
 		}
 
@@ -356,6 +363,7 @@ namespace Mesen.Utilities
 			if(!OraclePanelBridge.CanReadState()) {
 				return OracleActionResult.Fail("No game running.");
 			}
+			OraclePanelBridge.EnsureDebuggerInitialized();
 			DebugApi.Step(CpuType.Snes, frames, StepType.PpuFrame);
 			return OracleActionResult.Ok($"Stepped {frames} frame{(frames == 1 ? "" : "s")}; paused.");
 		}
@@ -364,13 +372,48 @@ namespace Mesen.Utilities
 		/// Save a state into the Oracle state library (same layout as `mesen2_client.py lib-save`),
 		/// plus a PNG of the saved frame. The new entry has status "draft".
 		/// </summary>
+		/// <summary>Also record the capture as an oos-artifact/1 state under the artifact root (OOS_ARTIFACT_ROOT or
+		/// &lt;Mesen home&gt;/Oracle/states/&lt;id&gt;/) so Android and tools list it. Returns a short note for the status line.</summary>
+		private static string WriteStateArtifact(string label, string notes, OraclePanelRuntimeSummary state, RomInfo rom, string romSha1, string statePath, string? pngPath)
+		{
+			if(romSha1.Length != 40) {
+				return "; no oos-artifact (ROM sha1 unavailable)";
+			}
+			try {
+				Dictionary<string, byte[]> files = new() { ["state.mss"] = File.ReadAllBytes(statePath) };
+				if(pngPath != null && File.Exists(pngPath)) {
+					files["thumb.png"] = File.ReadAllBytes(pngPath);
+				}
+				Dictionary<string, object?> game = new() {
+					["module"] = (int)OraclePanelBridge.ReadByte(ModuleAddr), ["submodule"] = state.Submode, ["indoors"] = state.Indoors,
+					["room"] = state.Indoors ? state.DungeonRoom : state.RoomLayout, ["area"] = state.AreaId,
+					["link_x"] = state.LinkX, ["link_y"] = state.LinkY, ["health"] = state.Health, ["max_health"] = state.MaxHealth,
+					["game_state"] = state.GameState, ["crystals"] = state.Crystals, ["pendants"] = state.Pendants,
+					["location"] = state.Indoors ? $"room ${state.DungeonRoom:X3}" : state.AreaName
+				};
+				string version = typeof(OracleDebugActions).Assembly.GetName().Version?.ToString() ?? "";
+				string manifest = OracleSharedData.WriteArtifact(OracleSharedData.ArtifactRoot(ConfigManager.HomeFolder), "state",
+					label.Trim(), files, Path.GetFileName((string)rom.RomPath), romSha1, null, null, version, game,
+					string.IsNullOrWhiteSpace(notes) ? null : notes.Trim());
+				return "; artifact " + Path.GetFileName(Path.GetDirectoryName(manifest));
+			} catch(Exception ex) {
+				return "; oos-artifact not written (" + ex.Message + ")";
+			}
+		}
+
 		public static OracleActionResult CaptureState(string label, IReadOnlyList<string> tags, string notes)
 		{
+			return CaptureState(label, tags, notes, out _);
+		}
+
+		public static OracleActionResult CaptureState(string label, IReadOnlyList<string> tags, string notes, out string capturedId)
+		{
+			capturedId = string.Empty;
 			string? projectRoot = AgentLauncher.ResolveProjectRoot();
 			if(projectRoot == null) {
 				return OracleActionResult.Fail("Oracle project root not found. Set ORACLE_OF_SECRETS_ROOT.");
 			}
-			OraclePanelRuntimeSummary? state = OraclePanelBridge.FetchRuntimeSummaryAsync().Result;
+			OraclePanelRuntimeSummary? state = OraclePanelBridge.ReadRuntimeSummary();
 			if(state == null) {
 				return OracleActionResult.Fail("No game running.");
 			}
@@ -382,7 +425,7 @@ namespace Mesen.Utilities
 			long timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 			string id = $"{timestamp}_{cleanLabel}";
 			string fileName = $"oos_{id}.mss";
-			string libraryRoot = Path.Combine(projectRoot, "Roms", "SaveStates", "library");
+			string libraryRoot = OracleStateLibrary.GetLibraryRootPath();
 			string statePath = Path.Combine(libraryRoot, fileName);
 			string pngPath = Path.ChangeExtension(statePath, ".png");
 			Directory.CreateDirectory(libraryRoot);
@@ -391,6 +434,7 @@ namespace Mesen.Utilities
 			if(!File.Exists(statePath)) {
 				return OracleActionResult.Fail("Mesen did not write the state file.");
 			}
+			capturedId = id;
 			bool hasPng = false;
 			try {
 				using Avalonia.Media.Imaging.Bitmap? preview = EmuApi.GetSaveStatePreview(statePath);
@@ -403,6 +447,7 @@ namespace Mesen.Utilities
 			}
 
 			RomInfo rom = EmuApi.GetRomInfo();
+			string romSha1 = (EmuApi.GetRomHash(HashType.Sha1) ?? "").Trim().ToLowerInvariant();
 			JsonObject metadata = new() {
 				["module"] = OraclePanelBridge.ReadByte(ModuleAddr),
 				["room"] = state.RoomLayout,
@@ -425,6 +470,8 @@ namespace Mesen.Utilities
 				["summary"] = $"Mode: {state.ModeName} | GameState: {state.GameState}",
 				["rom"] = rom.GetRomName(),
 				["rom_path"] = (string)rom.RomPath,
+				// Restore compatibility key (docs/oracle_shared_conventions.md §3.5).
+				["rom_sha1"] = romSha1.Length == 40 ? romSha1 : null,
 				["screenshot"] = hasPng ? Path.GetFileName(pngPath) : null,
 				["notes"] = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim(),
 				["captured_with"] = "mesen2-oos oracle panel"
@@ -443,15 +490,116 @@ namespace Mesen.Utilities
 				["md5"] = ComputeMd5(statePath)
 			};
 
-			string libraryJson = Path.Combine(projectRoot, "Docs", "Debugging", "Testing", "save_state_library.json");
+			string libraryJson = OracleStateLibrary.GetManifestPath();
 			string savedTo = Path.GetRelativePath(projectRoot, statePath);
+			string artifactNote = WriteStateArtifact(label, notes, state, rom, romSha1, statePath, hasPng ? pngPath : null);
 			if(TryPrependLibraryEntry(libraryJson, entry, out string? error)) {
-				return OracleActionResult.Ok($"Saved {savedTo}{(hasPng ? " + .png" : "")} (library id {id}, draft).");
+				return OracleActionResult.Ok($"Saved {savedTo}{(hasPng ? " + .png" : "")} (library id {id}, draft){artifactNote}.");
 			}
 
 			//Keep the capture usable even when the shared library file cannot be updated.
 			File.WriteAllText(statePath + ".meta.json", entry.ToJsonString(JsonOptions));
 			return OracleActionResult.Fail($"Saved {savedTo}, but the library was not updated ({error}); wrote .meta.json instead.");
+		}
+
+		/// <summary>
+		/// In-process ZSCustomOverworld diagnostic reading ROM $140140-$14014A (EnableTable) and live OW state.
+		/// </summary>
+		public static string DescribeZsowStatus()
+		{
+			if(!OraclePanelBridge.CanReadState()) {
+				return "No ROM is currently running in Mesen2.";
+			}
+
+			StringBuilder sb = new StringBuilder();
+			int romSize = EmuApi.GetGameMemorySize(MemoryType.SnesPrgRom);
+			if(romSize <= 0x14014A) {
+				sb.AppendLine($"ROM PRG size ({romSize:N0} bytes) is smaller than $14014A; ZSCustomOverworld EnableTable not present.");
+				return sb.ToString().TrimEnd();
+			}
+
+			byte enableBgColor = OraclePanelBridge.ReadMemoryByte(MemoryType.SnesPrgRom, 0x140140);
+			byte enableMainPal = OraclePanelBridge.ReadMemoryByte(MemoryType.SnesPrgRom, 0x140141);
+			byte enableMosaic = OraclePanelBridge.ReadMemoryByte(MemoryType.SnesPrgRom, 0x140142);
+			byte enableAnimated = OraclePanelBridge.ReadMemoryByte(MemoryType.SnesPrgRom, 0x140143);
+			byte enableSubOverlay = OraclePanelBridge.ReadMemoryByte(MemoryType.SnesPrgRom, 0x140144);
+			byte zsowVersion = OraclePanelBridge.ReadMemoryByte(MemoryType.SnesPrgRom, 0x140145);
+			byte enableIntroRain = OraclePanelBridge.ReadMemoryByte(MemoryType.SnesPrgRom, 0x140146);
+			byte enableMireRain = OraclePanelBridge.ReadMemoryByte(MemoryType.SnesPrgRom, 0x140147);
+			byte enableTransGfx = OraclePanelBridge.ReadMemoryByte(MemoryType.SnesPrgRom, 0x140148);
+			int bridgeColor = OraclePanelBridge.ReadMemoryByte(MemoryType.SnesPrgRom, 0x140149)
+				| (OraclePanelBridge.ReadMemoryByte(MemoryType.SnesPrgRom, 0x14014A) << 8);
+
+			int module = OraclePanelBridge.ReadByte(ModuleAddr);
+			int submodule = OraclePanelBridge.ReadByte(SubmoduleAddr);
+			bool indoors = OraclePanelBridge.ReadByte(IndoorsAddr) != 0;
+			int areaId = OraclePanelBridge.ReadByte(0x7E008A);
+			int animGfxSet = OraclePanelBridge.ReadByte(0x7E0FC0);
+			int camSouth = OraclePanelBridge.ReadWord(0x7E0716);
+			int camEast = OraclePanelBridge.ReadWord(0x7E0718);
+
+			string versionDesc = zsowVersion == 0xFF || zsowVersion == 0x00
+				? $"unpatched (${zsowVersion:X2})"
+				: $"v{zsowVersion} (${zsowVersion:X2})";
+
+			sb.AppendLine($"ZSAppliedASM ($140145): {versionDesc}");
+			sb.AppendLine($"EnableTable ($140140-$140148):");
+			sb.AppendLine($"  BGColor=${enableBgColor:X2}  MainPalette=${enableMainPal:X2}  Mosaic=${enableMosaic:X2}");
+			sb.AppendLine($"  Animated=${enableAnimated:X2}  SubOverlay=${enableSubOverlay:X2}  TransGFX=${enableTransGfx:X2}");
+			sb.AppendLine($"  BeginningRain=${enableIntroRain:X2}  RainMireEvent=${enableMireRain:X2}  BridgeBG=${bridgeColor:X4}");
+			sb.AppendLine($"Live State:");
+			sb.AppendLine($"  Module=${module:X2}  Submodule=${submodule:X2}  Indoors={(indoors ? "yes" : "no")}  OW Area=${areaId:X2}");
+			sb.AppendLine($"  AnimatedTileGFXSet ($7E0FC0)=${animGfxSet:X2}  CameraBounds S=${camSouth:X4} E=${camEast:X4}");
+			return sb.ToString().TrimEnd();
+		}
+
+		/// <summary>
+		/// In-process Day/Night time system diagnostic reading TimeState at $7EE000-$7EE019 (Core/structs.asm).
+		/// </summary>
+		public static string DescribeDayNightStatus()
+		{
+			if(!OraclePanelBridge.CanReadState()) {
+				return "No ROM is currently running in Mesen2.";
+			}
+
+			byte hours = OraclePanelBridge.ReadByte(0x7EE000);
+			byte minutes = OraclePanelBridge.ReadByte(0x7EE001);
+			byte speed = OraclePanelBridge.ReadByte(0x7EE002);
+			int blue = OraclePanelBridge.ReadWord(0x7EE010);
+			int green = OraclePanelBridge.ReadWord(0x7EE012);
+			int red = OraclePanelBridge.ReadWord(0x7EE014);
+			int tempColor = OraclePanelBridge.ReadWord(0x7EE016);
+			int subColor = OraclePanelBridge.ReadWord(0x7EE018);
+
+			bool isNight = hours >= 0x12 || hours < 0x06;
+			bool outOfBounds = hours >= 0x18 || minutes >= 0x3C;
+
+			StringBuilder sb = new StringBuilder();
+			sb.AppendLine($"TimeState ($7EE000): {hours:D2}:{minutes:D2} ({(isNight ? "Night" : "Day")}) · Speed=${speed:X2}");
+			if(outOfBounds) {
+				sb.AppendLine($"WARNING: TimeState out of expected bounds (Hours=${hours:X2} < $18, Minutes=${minutes:X2} < $3C).");
+			}
+			sb.AppendLine($"SubColor ($7EE018):  ${subColor:X4} (TempColor=${tempColor:X4})");
+			sb.AppendLine($"Channels ($7EE010):  R=${red:X4}  G=${green:X4}  B=${blue:X4}");
+			return sb.ToString().TrimEnd();
+		}
+
+		public static void ShowOutputWindow(string title, Func<string> producer)
+		{
+			System.Threading.Tasks.Task.Run(() => {
+				string output;
+				try {
+					output = producer();
+				} catch(Exception ex) {
+					output = $"Diagnostic failed: {ex.Message}";
+				}
+				Dispatcher.UIThread.Post(() => {
+					Window? parent = ApplicationHelper.GetActiveOrMainWindow();
+					OracleAgentOutputWindow wnd = ApplicationHelper.GetOrCreateUniqueWindow(parent as Control, () => new OracleAgentOutputWindow());
+					wnd.Title = title;
+					wnd.Output = output;
+				});
+			});
 		}
 
 		private static readonly JsonSerializerOptions JsonOptions = new() {
@@ -508,6 +656,7 @@ namespace Mesen.Utilities
 			if(!OraclePanelBridge.CanReadState()) {
 				return OracleActionResult.Fail("No game running.");
 			}
+			OraclePanelBridge.EnsureDebuggerInitialized();
 
 			bool wasPaused = EmuApi.IsPaused();
 			if(!wasPaused) {
@@ -531,7 +680,14 @@ namespace Mesen.Utilities
 		private static string? GetProfileFolder()
 		{
 			string? root = AgentLauncher.ResolveProjectRoot();
-			return root == null ? null : Path.Combine(root, "Docs", "Debugging", "Testing", "save_data_profiles");
+			if(root == null) {
+				return null;
+			}
+			string dataDebug = Path.Combine(root, "Data", "debug", "save_data_profiles");
+			if(Directory.Exists(dataDebug)) {
+				return dataDebug;
+			}
+			return Path.Combine(root, "Docs", "Debugging", "Testing", "save_data_profiles");
 		}
 
 		private static string? GetString(JsonElement element, string property)

@@ -152,12 +152,10 @@ void Emulator::ReleaseInternal(bool processExit)
 		MessageManager::Log("[Shutdown] Emulator::Release BEGIN");
 	}
 
-	Stop(!processExit, processExit, !processExit);
-	if(traceShutdown) {
-		MessageManager::Log("[Shutdown] Emulator::Release after Stop()");
-	}
-
-	// Stop socket server
+	// Stop the socket server first: its thread runs client commands (load
+	// state, reset, memory reads, frame stepping) directly against the console,
+	// so it must be joined before Stop() destroys the console.  Joining here
+	// also lets any in-flight command finish against a live emulator.
 	if(_socketServer) {
 		if(traceShutdown) {
 			MessageManager::Log("[Shutdown] Emulator::Release stopping socket server");
@@ -167,6 +165,11 @@ void Emulator::ReleaseInternal(bool processExit)
 		if(traceShutdown) {
 			MessageManager::Log("[Shutdown] Emulator::Release socket server stopped");
 		}
+	}
+
+	Stop(!processExit, processExit, !processExit);
+	if(traceShutdown) {
+		MessageManager::Log("[Shutdown] Emulator::Release after Stop()");
 	}
 
 	_gameClient->Disconnect();
@@ -326,8 +329,10 @@ void Emulator::OnBeforeSendFrame()
 
 void Emulator::ProcessEndOfFrame()
 {
-	// Broadcast frame_complete event
-	if (_socketServer && _socketServer->IsRunning()) {
+	// Broadcast frame_complete event only when a client is listening — the
+	// handheld socket is always running, and stringstream construction was
+	// paying every frame for an empty subscription map.
+	if (_socketServer && _socketServer->IsRunning() && SocketServer::HasEventSubscribers()) {
 		stringstream ss;
 		ss << "{\"frame\":" << GetFrameCount() << "}";
 		SocketServer::BroadcastEvent("frame_complete", ss.str());
@@ -605,6 +610,10 @@ bool Emulator::InternalLoadRom(VirtualFile romFile, VirtualFile patchFile, bool 
 	_rom.PatchFile = (string)patchFile;
 	_rom.Format = console->GetRomFormat();
 	_rom.DipSwitches = console->GetDipSwitchInfo();
+	{
+		auto hashLock = _romHashLock.AcquireSafe();
+		_romSha1.clear();
+	}
 
 	if(_rom.Format == RomFormat::Spc || _rom.Format == RomFormat::Nsf || _rom.Format == RomFormat::Gbs || _rom.Format == RomFormat::PceHes) {
 		_audioPlayerHud.reset(new AudioPlayerHud(this));
@@ -857,12 +866,22 @@ void Emulator::TryLoadRom(VirtualFile& romFile, LoadRomResult& result, unique_pt
 
 string Emulator::GetHash(HashType type)
 {
+	if(type == HashType::Sha1) {
+		auto hashLock = _romHashLock.AcquireSafe();
+		if(_romSha1.empty()) {
+			shared_ptr<IConsole> console = _console.lock();
+			_romSha1 = console ? console->GetHash(type) : "";
+			if(_romSha1.empty()) {
+				_romSha1 = _rom.RomFile.GetSha1Hash();
+			}
+		}
+		return _romSha1;
+	}
+
 	shared_ptr<IConsole> console = _console.lock();
 	string hash = console ? console->GetHash(type) : "";
 	if(hash.size()) {
 		return hash;
-	} else if(type == HashType::Sha1) {
-		return _rom.RomFile.GetSha1Hash();
 	} else if(type == HashType::Sha1Cheat) {
 		return _rom.RomFile.GetSha1Hash();
 	}
@@ -1042,6 +1061,17 @@ void Emulator::Pause()
 
 bool Emulator::TryPause(uint32_t timeoutMs)
 {
+	// Any pause path (JNI, socket, Workshop) must drop hold-to-turbo so R2
+	// release races cannot leave unlimited speed active after the menu opens.
+	_settings->SetFlagState(EmulationFlags::Turbo, false);
+#ifdef __ANDROID__
+	EmulationConfig cfg = _settings->GetEmulationConfig();
+	if(cfg.EmulationSpeed != 100) {
+		cfg.EmulationSpeed = 100;
+		_settings->SetEmulationConfig(cfg);
+	}
+#endif
+
 	shared_ptr<Debugger> debugger = _debugger.lock();
 	if(debugger) {
 		// Bound the actual break acquisition, not a separate preflight wait.
@@ -1376,6 +1406,27 @@ void Emulator::RegisterMemory(MemoryType type, void* memory, uint32_t size)
 ConsoleMemoryInfo Emulator::GetMemory(MemoryType type)
 {
 	return _consoleMemory[(int)type];
+}
+
+bool Emulator::TryReadMemory(MemoryType type, uint32_t offset, uint32_t length, uint8_t* output)
+{
+	if(!output || length == 0) {
+		return false;
+	}
+	auto lock = _loadLock.AcquireSafe();
+	if(!IsRunning()) {
+		return false;
+	}
+	shared_ptr<IConsole> console = _console.lock();
+	if(!console) {
+		return false;
+	}
+	ConsoleMemoryInfo mem = GetMemory(type);
+	if(!mem.Memory || offset >= mem.Size || length > mem.Size - offset) {
+		return false;
+	}
+	memcpy(output, static_cast<const uint8_t*>(mem.Memory) + offset, length);
+	return true;
 }
 
 AudioTrackInfo Emulator::GetAudioTrackInfo()

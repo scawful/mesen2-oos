@@ -1,0 +1,144 @@
+<Window
+	xmlns="https://github.com/avaloniaui"
+	xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+	xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+	xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+	xmlns:vm="using:Mesen.ViewModels"
+	xmlns:u="using:Mesen.Utilities"
+	mc:Ignorable="d"
+	x:Class="Mesen.Windows.AgentSpectatorWindow"
+	x:DataType="vm:AgentSpectatorViewModel"
+	Title="Spectate Agent Session"
+	Width="1040" Height="700"
+	MinWidth="640" MinHeight="400"
+	WindowStartupLocation="CenterOwner"
+>
+	<Design.DataContext>
+		<vm:AgentSpectatorViewModel />
+	</Design.DataContext>
+
+	<Window.Styles>
+		<Style Selector="TextBlock.label">
+			<Setter Property="Foreground" Value="Gray" />
+			<Setter Property="FontSize" Value="11" />
+			<Setter Property="Margin" Value="0,6,0,0" />
+		</Style>
+		<Style Selector="TextBlock.value">
+			<Setter Property="TextWrapping" Value="Wrap" />
+		</Style>
+	</Window.Styles>
+
+	<DockPanel Margin="8">
+		<Grid DockPanel.Dock="Top" ColumnDefinitions="*,8,Auto" Margin="0,0,0,8">
+			<Panel Grid.Column="0">
+				<ListBox
+					x:Name="SessionList"
+					ItemsSource="{Binding Sessions}"
+					SelectedItem="{Binding SelectedSession}"
+					MaxHeight="104"
+					MinHeight="40"
+					ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+				>
+					<ListBox.ItemTemplate>
+						<DataTemplate x:DataType="u:AgentSessionInfo">
+							<Grid ColumnDefinitions="*,8,Auto">
+								<StackPanel Grid.Column="0" VerticalAlignment="Center">
+									<TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+									<TextBlock Text="{Binding Detail}" FontSize="11" Foreground="Gray" TextTrimming="CharacterEllipsis" />
+								</StackPanel>
+								<Button Grid.Column="2" VerticalAlignment="Center" Content="Watch" Click="OnWatchClick" Tag="{Binding}" ToolTip.Tip="Watch this session live (read-only)." />
+							</Grid>
+						</DataTemplate>
+					</ListBox.ItemTemplate>
+				</ListBox>
+				<TextBlock
+					Margin="8,0" VerticalAlignment="Center" Foreground="Gray" TextWrapping="Wrap"
+					Text="No agent sessions are running."
+					IsVisible="{Binding !HasSessions}"
+				/>
+			</Panel>
+			<StackPanel Grid.Column="2" Spacing="4" VerticalAlignment="Top">
+				<Button HorizontalAlignment="Stretch" Content="Refresh" Click="OnRefreshClick" ToolTip.Tip="Look for agent sessions again (the list also refreshes every 3 seconds)." />
+				<Button HorizontalAlignment="Stretch" Content="Stop watching" Click="OnStopClick" IsEnabled="{Binding IsWatching}" ToolTip.Tip="Stop the frame stream. The agent's run is not affected." />
+				<Button HorizontalAlignment="Stretch" Content="Save PNG..." Click="OnSavePngClick" IsEnabled="{Binding IsWatching}" />
+			</StackPanel>
+		</Grid>
+
+		<TextBlock DockPanel.Dock="Bottom" Margin="0,6,0,0" Text="{Binding StatusText}" TextWrapping="Wrap" Foreground="Gray" />
+
+		<Grid ColumnDefinitions="*,8,320">
+			<Border Grid.Column="0" Background="Black" CornerRadius="2" ClipToBounds="True">
+				<Panel>
+					<Image x:Name="FrameImage" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="None" />
+					<TextBlock
+						HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24"
+						Foreground="Gray" TextWrapping="Wrap" TextAlignment="Center"
+						Text="Pick a running agent session to watch it live. Watching is read-only: it never pauses, sends input, or changes the agent's game."
+						IsVisible="{Binding !HasFrame}"
+					/>
+					<Border
+						HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6"
+						Background="#B0000000" CornerRadius="3" Padding="6,3"
+						IsVisible="{Binding IsWatching}"
+					>
+						<TextBlock Foreground="White" FontSize="12" Text="{Binding BadgeText}" TextWrapping="Wrap" MaxWidth="520" />
+					</Border>
+					<StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6" Spacing="4" Orientation="Horizontal">
+						<Border Background="#C0B07000" CornerRadius="3" Padding="6,3" IsVisible="{Binding IsPaused}">
+							<TextBlock Foreground="White" FontSize="12" Text="PAUSED" />
+						</Border>
+						<Border Background="#C0A02020" CornerRadius="3" Padding="6,3" IsVisible="{Binding IsDebugging}" ToolTip.Tip="The agent's emulator has the debugger attached (by the agent, not by this window), so it may run slower.">
+							<TextBlock Foreground="White" FontSize="12" Text="DEBUGGER" />
+						</Border>
+					</StackPanel>
+					<Border
+						HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="6"
+						Background="#B0000000" CornerRadius="3" Padding="6,3"
+						IsVisible="{Binding InputText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+					>
+						<TextBlock Foreground="White" FontSize="12" FontFamily="{DynamicResource MesenMonospaceFont}" Text="{Binding InputText, StringFormat='Input: {0}'}" />
+					</Border>
+				</Panel>
+			</Border>
+
+			<DockPanel Grid.Column="2">
+				<ScrollViewer DockPanel.Dock="Top" MaxHeight="330" VerticalScrollBarVisibility="Auto">
+					<StackPanel>
+						<TextBlock Classes="label" Text="Agent" Margin="0" />
+						<TextBlock Classes="value" FontWeight="Bold" Text="{Binding AgentText}" />
+						<TextBlock Classes="label" Text="Purpose" />
+						<TextBlock Classes="value" Text="{Binding PurposeText}" />
+						<TextBlock Classes="label" Text="Current step" />
+						<TextBlock Classes="value" Text="{Binding StepText}" />
+						<TextBlock Classes="label" Text="Location" />
+						<TextBlock Classes="value" Text="{Binding LocationText}" />
+						<TextBlock Classes="value" Text="{Binding LinkText}" Foreground="Gray" />
+						<TextBlock Classes="label" Text="Health / items" />
+						<TextBlock Classes="value" Text="{Binding HealthText}" />
+						<TextBlock Classes="value" Text="{Binding ItemsText}" />
+						<TextBlock Classes="label" Text="Emulator" />
+						<TextBlock Classes="value" Text="{Binding FrameText}" />
+						<TextBlock Classes="value" Text="{Binding RomText}" Foreground="Gray" FontSize="11" />
+						<TextBlock Classes="label" Text="Video" />
+						<TextBlock Classes="value" Text="{Binding VideoText}" FontSize="11" />
+					</StackPanel>
+				</ScrollViewer>
+				<TextBlock DockPanel.Dock="Top" Classes="label" Text="Agent commands (frame, command)" Margin="0,8,0,2" />
+				<ListBox
+					x:Name="ActionsList"
+					ItemsSource="{Binding Actions}"
+					FontFamily="{DynamicResource MesenMonospaceFont}"
+					FontSize="11"
+					ScrollViewer.HorizontalScrollBarVisibility="Auto"
+				>
+					<ListBox.Styles>
+						<Style Selector="ListBoxItem">
+							<Setter Property="Padding" Value="2,0" />
+							<Setter Property="MinHeight" Value="0" />
+						</Style>
+					</ListBox.Styles>
+				</ListBox>
+			</DockPanel>
+		</Grid>
+	</DockPanel>
+</Window>

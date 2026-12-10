@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Mesen.ViewModels;
+using Mesen.Windows;
 
 namespace Mesen.Views
 {
@@ -27,7 +28,9 @@ namespace Mesen.Views
 
 		private void OnToggleExpandedClick(object? sender, RoutedEventArgs e)
 		{
-			ViewModel?.ToggleCollapsedExpanded();
+			if(TopLevel.GetTopLevel(this) is Window owner) {
+				OracleToolsWindow.Toggle(owner);
+			}
 		}
 	}
 }

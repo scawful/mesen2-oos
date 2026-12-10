@@ -1,0 +1,41 @@
+{
+  "schema": "mesen2-oos.bug-capture.v1",
+  "capture_id": "bug-20261101-120000-ab12cd",
+  "status": "complete",
+  "started_at": "2026-11-01T12:00:00Z",
+  "finished_at": "2026-11-01T12:00:01Z",
+  "note": "door sticks",
+  "location": {
+    "available": true,
+    "game": {
+      "mode": 7,
+      "submode": 0,
+      "indoors": true,
+      "room_id": 39,
+      "overworld_area": 0
+    },
+    "link": {
+      "x": 512,
+      "y": 600,
+      "layer": 0,
+      "direction": 0,
+      "state": 0
+    }
+  },
+  "rom": {
+    "path": "Roms/oos168x.sfc",
+    "sha1": "0e365616014911f7c6ffda04d9a0cf718bb204c2",
+    "sha256": "1205beaa7392d7c4b3777632235e5c7ce34d2ad57900aeb1ec791f535a257fc8"
+  },
+  "loaded_rom": {
+    "sha1": "0e365616014911f7c6ffda04d9a0cf718bb204c2",
+    "crc32": "9109c3a5",
+    "filename": "oos168x.sfc"
+  },
+  "screenshot": {
+    "path": "screenshot.png",
+    "sha256": "a00db654c6af2946d8322a6cc59f15c27269206f6399df9b3d6af544c1bd369e",
+    "identity_verified": true
+  },
+  "errors": []
+}

@@ -127,7 +127,7 @@ namespace Mesen.ViewModels
 		public List<OracleCheatToggleViewModel> Toggles { get; init; } = new();
 	}
 
-	/// <summary>Cheats & Warps section of the Oracle tools pane (see <see cref="OracleCheats"/>).</summary>
+	/// <summary>Travel, Items, and Progress pages of the Oracle Tools window (see <see cref="OracleCheats"/>).</summary>
 	public class OracleCheatsViewModel : ViewModelBase
 	{
 		private readonly Func<string, Func<OracleActionResult>, Task<bool>> _runAction;
@@ -272,6 +272,7 @@ namespace Mesen.ViewModels
 				if(!OraclePanelBridge.CanReadState()) {
 					return OracleActionResult.Fail("No game running.");
 				}
+				OraclePanelBridge.EnsureDebuggerInitialized();
 				OraclePanelBridge.WriteByte(0x7EF36D, OraclePanelBridge.ReadByte(0x7EF36C));
 				OraclePanelBridge.WriteByte(0x7EF36E, 0x80);
 				return OracleActionResult.Ok("Health and magic refilled.");
@@ -300,8 +301,9 @@ namespace Mesen.ViewModels
 		public string ConfirmCheckpointText()
 		{
 			OracleCheckpointOptionViewModel? cp = SelectedCheckpoint;
-			int slot = OraclePanelBridge.CanReadState() ? OracleCheats.GetActiveSaveSlot() : 1;
-			return $"Jump to '{cp?.Label}'?\n\nThis overwrites story flags and items in WRAM and in save file {slot} (SRAM main + mirror). "
+			int? slot = OraclePanelBridge.CanReadState() ? OracleCheats.GetActiveSaveSlot() : null;
+			string target = slot is int s ? $"save file {s}" : "the active save file (none is selected yet, so the jump will refuse)";
+			return $"Jump to '{cp?.Label}'?\n\nThis overwrites story flags and items in WRAM and in {target} (SRAM main + mirror). "
 				+ "Other save files are not touched. Save a state first if you want to come back.";
 		}
 
@@ -312,8 +314,9 @@ namespace Mesen.ViewModels
 				CheckpointHint = DataStatus;
 				return;
 			}
-			int slot = OraclePanelBridge.CanReadState() ? OracleCheats.GetActiveSaveSlot() : 1;
-			CheckpointHint = cp.IsTodo ? cp.Notes : $"Writes WRAM + save file {slot}. {cp.Notes}";
+			int? slot = OraclePanelBridge.CanReadState() ? OracleCheats.GetActiveSaveSlot() : null;
+			string target = slot is int s ? $"save file {s}" : "the active save file";
+			CheckpointHint = cp.IsTodo ? cp.Notes : $"Writes WRAM + {target}. {cp.Notes}";
 		}
 
 		private void FilterWarps()
@@ -333,6 +336,7 @@ namespace Mesen.ViewModels
 				Field = field,
 				Choices = field.Choices.Select(c => new OracleCheatChoiceValueViewModel() { Value = c.Value, Label = c.Label }).ToList()
 			};
+			vm.ValueWritten += (_, _) => RefreshValues();
 			return vm;
 		}
 

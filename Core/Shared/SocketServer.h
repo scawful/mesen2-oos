@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <deque>
 #include <set>
+#include <chrono>
 
 class Emulator;
 
@@ -180,6 +181,11 @@ struct CommandHistoryEntry {
 	string timestamp;
 	SocketErrorCode errorCode;
 	uint64_t latencyUs;  // Latency in microseconds
+	uint64_t seq = 0;        // Monotonic per process; lets observers poll with since=<seq>
+	uint64_t frame = 0;      // Emulator frame count after the command (0 when no ROM)
+	uint64_t timeMs = 0;     // Unix epoch milliseconds
+	bool success = false;
+	string paramsJson;       // Truncated JSON object of request params
 };
 
 struct SaveLoadResult {
@@ -221,6 +227,9 @@ private:
 	atomic<bool> _running;
 	int _serverFd = -1;
 	string _socketPath;
+	bool _useTcp = false;
+	uint16_t _tcpPort = 0;
+	string _tcpBind;
 	SimpleLock _lock;
 	string _videoRecordOwner;
 	string _videoRecordPath;
@@ -240,7 +249,7 @@ private:
 	// P register change tracking (static for use in static handlers)
 	static std::deque<PRegisterChange> _pRegisterLog;
 	static uint32_t _pRegisterLogMaxSize;
-	static bool _pRegisterWatchEnabled;
+	static atomic<bool> _pRegisterWatchEnabled;
 	static uint8_t _lastPRegister;
 	static SimpleLock _pRegisterLock;
 
@@ -248,6 +257,7 @@ private:
 	static vector<MemoryWatchRegion> _memoryWatches;
 	static unordered_map<uint32_t, std::deque<MemoryWriteRecord>> _memoryWriteLog;
 	static uint32_t _nextMemoryWatchId;
+	static atomic<bool> _hasMemoryWatches;
 	static SimpleLock _memoryWatchLock;
 
 	// Symbol table (static for use in static handlers)
@@ -260,6 +270,7 @@ private:
 	static std::deque<LogpointHit> _logpointHits;
 	static uint32_t _nextLogpointId;
 	static uint32_t _logpointHitMaxSize;
+	static atomic<bool> _hasLogpoints;
 	static SimpleLock _logpointLock;
 
 	// Event subscription (static for use in static handlers)
@@ -274,6 +285,8 @@ private:
 	// Command history for debugging (static for use in static handlers)
 	static std::deque<CommandHistoryEntry> _commandHistory;
 	static uint32_t _commandHistoryMaxSize;
+	static uint64_t _commandHistorySeq;
+	static string SummarizeParams(const SocketCommand& cmd);
 	static SimpleLock _historyLock;
 
 	// Save/load serialization guards and status
@@ -308,8 +321,19 @@ private:
 	// Initialize validation rules (called once)
 	static void InitializeValidationRules();
 
+	// Debugger auto-detach guard: socket reads attach the debugger, which slows
+	// emulation (RG353P: 60 -> ~18 fps). When the socket attached it and no client
+	// has been connected for kAutoDetachIdle with no socket breakpoints/watches/
+	// logpoints/traces left, detach it again.
+	bool _socketStartedDebugger = false;
+	std::chrono::steady_clock::time_point _lastClientActivity = std::chrono::steady_clock::now();
+	bool HasActiveSocketDebugState();
+	void MaybeAutoDetachDebugger(size_t clientCount);
+
 	void ServerLoop();
 	bool HandleClient(int clientFd);
+	static void CloseClient(int clientFd);
+	static bool WriteClientResponse(int clientFd, const string& data);
 	bool ParseCommand(const string& json, SocketCommand& cmd, string& error);
 	void RegisterHandlers();
 
@@ -319,6 +343,7 @@ private:
 	static SocketResponse HandleHealth(Emulator* emu, const SocketCommand& cmd);
 	static SocketResponse HandlePause(Emulator* emu, const SocketCommand& cmd);
 	static SocketResponse HandleResume(Emulator* emu, const SocketCommand& cmd);
+	static SocketResponse HandleStopDebugger(Emulator* emu, const SocketCommand& cmd);
 	static SocketResponse HandleReset(Emulator* emu, const SocketCommand& cmd);
 	static SocketResponse HandleLoadRom(Emulator* emu, const SocketCommand& cmd);
 	static SocketResponse HandleRead(Emulator* emu, const SocketCommand& cmd);
@@ -333,6 +358,7 @@ private:
 	static SocketResponse HandleLoadScript(Emulator* emu, const SocketCommand& cmd);
 	static SocketResponse HandleExecLua(Emulator* emu, const SocketCommand& cmd);
 	static SocketResponse HandleScreenshot(Emulator* emu, const SocketCommand& cmd);
+	static SocketResponse HandleOverlay(Emulator* emu, const SocketCommand& cmd);
 	static SocketResponse HandleGetCpuState(Emulator* emu, const SocketCommand& cmd);
 	static SocketResponse HandleStateInspector(Emulator* emu, const SocketCommand& cmd);
 	static SocketResponse HandleSetInput(Emulator* emu, const SocketCommand& cmd);
@@ -452,6 +478,8 @@ public:
 	void Stop();
 	bool IsRunning() const { return _running; }
 	string GetSocketPath() const { return _socketPath; }
+	bool IsTcp() const { return _useTcp; }
+	uint16_t GetTcpPort() const { return _tcpPort; }
 
 	// Status file management
 	void UpdateStatusFile();
@@ -465,9 +493,10 @@ public:
 	static void LogMemoryWrite(uint32_t pc, uint32_t addr, uint16_t value, uint8_t size, uint64_t cycleCount, uint16_t stackPointer, uint8_t opcode = 0, Emulator* emu = nullptr);
 	static void CheckLogpoints(CpuType cpuType, uint32_t pc, Emulator* emu);
 	static void BroadcastEvent(string eventType, string data);
-	static bool IsPRegisterWatchEnabled() { return _pRegisterWatchEnabled; }
+	static bool HasEventSubscribers();
+	static bool IsPRegisterWatchEnabled() { return _pRegisterWatchEnabled.load(std::memory_order_relaxed); }
 	static bool HasMemoryWatch(uint32_t addr);
-	static bool HasLogpoints() { return !_logpoints.empty(); }
+	static bool HasLogpoints() { return _hasLogpoints.load(std::memory_order_relaxed); }
 
 	// ROM offer accessors - called from the UI banner through the interop layer
 	static string GetRomOfferJson();
