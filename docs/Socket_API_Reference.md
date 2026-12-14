@@ -16,7 +16,7 @@
 | Symbols | SYMBOLS_LOAD, SYMBOLS_RELOAD, SYMBOLS_RESOLVE |
 | ALTTP | GAMESTATE, SPRITES, COLLISION_OVERLAY, COLLISION_DUMP |
 | Events | SUBSCRIBE, LOGPOINT |
-| Capture | CAMERA, RECORD, LIVE, PROJECT, SCREENSHOT |
+| Capture | CAMERA, RECORD, AVI_RECORD, AVI_STOP, AVI_STATUS, LIVE, PROJECT, SCREENSHOT |
 | Utility | HELP, BATCH, ROMINFO, SPEED, REWIND, CHEAT, INPUT, DEBUG_LOG |
 
 ---
@@ -577,6 +577,16 @@ through the virtual camera (see CAMERA) at the camera output size.
 ```
 Output paths must be absolute, the folder must exist, and an existing file is
 only replaced with `overwrite=true`. This applies to RECORD as well.
+
+### AVI_RECORD / AVI_STOP / AVI_STATUS
+Start or stop the built-in video recorder (same path as the UI AviRecord API).
+`path` must be absolute. Codecs: `none`, `zmbv` (default), `cscd`, `gif`.
+Refuses to start or stop while a token-owned `VIDEO_RECORD` session is active.
+```json
+{"type":"AVI_RECORD","path":"/tmp/promo.avi","codec":"zmbv"}
+{"type":"AVI_STOP"}
+{"type":"AVI_STATUS"}
+```
 
 ### ROMINFO
 Get loaded ROM information.

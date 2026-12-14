@@ -392,6 +392,9 @@ void SocketServer::RegisterHandlers() {
 	_handlers["EXEC_LUA"] = HandleExecLua;
 	_handlers["HELP"] = HandleHelp;
 	_handlers["SCREENSHOT"] = HandleScreenshot;
+	_handlers["AVI_RECORD"] = HandleAviRecord;
+	_handlers["AVI_STOP"] = HandleAviStop;
+	_handlers["AVI_STATUS"] = HandleAviStatus;
 	_handlers["RECORD"] = HandleRecord;
 	_handlers["OVERLAY"] = HandleOverlay;
 	_handlers["CPU"] = HandleGetCpuState;
@@ -2892,6 +2895,175 @@ SocketResponse SocketServer::HandleExecLua(Emulator* emu, const SocketCommand& c
 bool SocketServer::ParseMemoryTypeName(const string& name, MemoryType& type)
 {
 	return TryParseMemoryType(name, type);
+}
+
+SocketResponse SocketServer::HandleAviRecord(Emulator* emu, const SocketCommand& cmd) {
+	SocketResponse resp;
+	if (!emu || !emu->IsRunning()) {
+		resp.success = false;
+		resp.error = "No ROM loaded";
+		resp.errorCode = SocketErrorCode::EmulatorNotRunning;
+		return resp;
+	}
+
+	auto pathIt = cmd.params.find("path");
+	if (pathIt == cmd.params.end() || pathIt->second.empty()) {
+		resp.success = false;
+		resp.error = "path required (absolute output file)";
+		resp.errorCode = SocketErrorCode::InvalidParameter;
+		return resp;
+	}
+	string path = pathIt->second;
+	if (path[0] != '/') {
+		resp.success = false;
+		resp.error = "path must be absolute";
+		resp.errorCode = SocketErrorCode::InvalidParameter;
+		return resp;
+	}
+
+	RecordAviOptions options = {};
+	options.Codec = VideoCodec::ZMBV;
+	options.CompressionLevel = 1;
+	options.RecordSystemHud = false;
+	options.RecordInputHud = false;
+
+	auto codecIt = cmd.params.find("codec");
+	if (codecIt != cmd.params.end()) {
+		string codec = codecIt->second;
+		for (char& c : codec) {
+			c = (char)tolower((unsigned char)c);
+		}
+		if (codec == "none" || codec == "raw") {
+			options.Codec = VideoCodec::None;
+		} else if (codec == "zmbv") {
+			options.Codec = VideoCodec::ZMBV;
+		} else if (codec == "cscd") {
+			options.Codec = VideoCodec::CSCD;
+		} else if (codec == "gif") {
+			options.Codec = VideoCodec::GIF;
+		} else {
+			resp.success = false;
+			resp.error = "codec must be none|zmbv|cscd|gif";
+			resp.errorCode = SocketErrorCode::InvalidParameter;
+			return resp;
+		}
+	}
+
+	auto compressionIt = cmd.params.find("compression");
+	if (compressionIt != cmd.params.end()) {
+		try {
+			options.CompressionLevel = (uint32_t)std::stoul(compressionIt->second);
+		} catch (...) {
+			resp.success = false;
+			resp.error = "compression must be an integer";
+			resp.errorCode = SocketErrorCode::InvalidParameter;
+			return resp;
+		}
+	}
+
+	auto hudIt = cmd.params.find("hud");
+	if (hudIt != cmd.params.end()) {
+		string hud = hudIt->second;
+		for (char& c : hud) {
+			c = (char)tolower((unsigned char)c);
+		}
+		if (hud == "1" || hud == "true" || hud == "yes" || hud == "on") {
+			options.RecordSystemHud = true;
+		}
+	}
+
+	SocketServer* server = emu->GetSocketServer();
+	if (!server) {
+		resp.success = false;
+		resp.error = "Socket server unavailable";
+		resp.errorCode = SocketErrorCode::InternalError;
+		return resp;
+	}
+	auto lock = server->_lock.AcquireSafe();
+	auto* renderer = emu->GetVideoRenderer();
+	if (!renderer) {
+		resp.success = false;
+		resp.error = "Video renderer unavailable";
+		resp.errorCode = SocketErrorCode::InternalError;
+		return resp;
+	}
+	if (!server->_videoRecordOwner.empty()) {
+		resp.success = false;
+		resp.error = "Recording is owned by VIDEO_RECORD; stop it with the owner token";
+		resp.errorCode = SocketErrorCode::InvalidState;
+		return resp;
+	}
+	if (renderer->IsRecording()) {
+		resp.success = false;
+		resp.error = "Already recording; call AVI_STOP first";
+		resp.errorCode = SocketErrorCode::InvalidState;
+		return resp;
+	}
+
+	renderer->StartRecording(path, options);
+	if (!renderer->IsRecording()) {
+		resp.success = false;
+		resp.error = "Could not start recording (path not writable?)";
+		resp.errorCode = SocketErrorCode::InternalError;
+		return resp;
+	}
+
+	stringstream ss;
+	ss << "{\"recording\":true,\"path\":\"" << JsonEscape(path) << "\"}";
+	resp.success = true;
+	resp.data = ss.str();
+	return resp;
+}
+
+SocketResponse SocketServer::HandleAviStop(Emulator* emu, const SocketCommand& cmd) {
+	SocketResponse resp;
+	SocketServer* server = emu ? emu->GetSocketServer() : nullptr;
+	if (!server) {
+		resp.success = false;
+		resp.error = "Socket server unavailable";
+		resp.errorCode = SocketErrorCode::InternalError;
+		return resp;
+	}
+	auto lock = server->_lock.AcquireSafe();
+	auto* renderer = emu->GetVideoRenderer();
+	if (!renderer) {
+		resp.success = false;
+		resp.error = "Video renderer unavailable";
+		resp.errorCode = SocketErrorCode::InternalError;
+		return resp;
+	}
+	if (!server->_videoRecordOwner.empty()) {
+		resp.success = false;
+		resp.error = "Recording is owned by VIDEO_RECORD; stop it with the owner token";
+		resp.errorCode = SocketErrorCode::InvalidState;
+		return resp;
+	}
+	bool was = renderer->IsRecording();
+	renderer->StopRecording();
+	stringstream ss;
+	ss << "{\"recording\":false,\"was_recording\":" << (was ? "true" : "false") << "}";
+	resp.success = true;
+	resp.data = ss.str();
+	return resp;
+}
+
+SocketResponse SocketServer::HandleAviStatus(Emulator* emu, const SocketCommand& cmd) {
+	SocketResponse resp;
+	SocketServer* server = emu ? emu->GetSocketServer() : nullptr;
+	if (!server) {
+		resp.success = false;
+		resp.error = "Socket server unavailable";
+		resp.errorCode = SocketErrorCode::InternalError;
+		return resp;
+	}
+	auto lock = server->_lock.AcquireSafe();
+	auto* renderer = emu->GetVideoRenderer();
+	bool recording = renderer && renderer->IsRecording();
+	stringstream ss;
+	ss << "{\"recording\":" << (recording ? "true" : "false") << "}";
+	resp.success = true;
+	resp.data = ss.str();
+	return resp;
 }
 
 SocketResponse SocketServer::HandleScreenshot(Emulator* emu, const SocketCommand& cmd) {
@@ -5560,6 +5732,9 @@ SocketResponse SocketServer::HandleBatch(Emulator* emu, const SocketCommand& cmd
 		else if (subCmd.type == "SAVESTATE_LABEL") subResp = HandleSaveStateLabel(emu, subCmd);
 		else if (subCmd.type == "LOADSTATE") subResp = HandleLoadState(emu, subCmd);
 		else if (subCmd.type == "SCREENSHOT") subResp = HandleScreenshot(emu, subCmd);
+		else if (subCmd.type == "AVI_RECORD") subResp = HandleAviRecord(emu, subCmd);
+		else if (subCmd.type == "AVI_STOP") subResp = HandleAviStop(emu, subCmd);
+		else if (subCmd.type == "AVI_STATUS") subResp = HandleAviStatus(emu, subCmd);
 		else if (subCmd.type == "RECORD") subResp = HandleRecord(emu, subCmd);
 		else if (subCmd.type == "OVERLAY") subResp = HandleOverlay(emu, subCmd);
 		else if (subCmd.type == "CPU") subResp = HandleGetCpuState(emu, subCmd);
@@ -7337,6 +7512,9 @@ SocketResponse SocketServer::HandleHelp(Emulator* emu, const SocketCommand& cmd)
 			{"TRACE", "Get or control execution trace log", "action (start/stop/status/clear) or count/offset; format/condition/labels/indent", "{\"type\":\"TRACE\",\"action\":\"start\",\"clear\":\"true\"}"},
 			{"BATCH", "Execute multiple commands at once", "commands (JSON array as string)", "{\"type\":\"BATCH\",\"commands\":\"[{\\\"type\\\":\\\"PING\\\"}]\"}"},
 			{"SCREENSHOT", "Capture screen as base64 PNG, or write it to a file (includes active OVERLAY when camera=false)", "path (optional, absolute .png), camera (optional, frame through CAMERA), overwrite (optional)", "{\"type\":\"SCREENSHOT\",\"path\":\"/tmp/shot.png\",\"camera\":\"true\"}"},
+			{"AVI_RECORD", "Start AVI/GIF recording to an absolute path", "path, codec (optional: none/zmbv/cscd/gif), compression (optional), hud (optional)", "{\"type\":\"AVI_RECORD\",\"path\":\"/tmp/promo.avi\",\"codec\":\"zmbv\"}"},
+			{"AVI_STOP", "Stop AVI/GIF recording (refuses to stop a token-owned VIDEO_RECORD session)", "", "{\"type\":\"AVI_STOP\"}"},
+			{"AVI_STATUS", "Whether the video recorder is active", "", "{\"type\":\"AVI_STATUS\"}"},
 			{"CAMERA", "Virtual capture camera for recordings, screenshots and LIVE (never changes game state)", "action (get/set/pan/reset); set: mode (full/manual/follow), width, height, x, y, zoom, clamp, filter (nearest/bilinear), smoothing, deadzone_x, deadzone_y, follow_x, follow_y, scroll_x, scroll_y, offset_x, offset_y, memtype, size; pan: x, y, zoom, frames, ease (smooth/linear)", "{\"type\":\"CAMERA\",\"action\":\"set\",\"mode\":\"follow\",\"width\":\"1280\",\"height\":\"720\",\"zoom\":\"2\",\"follow_x\":\"0x7E0022\",\"follow_y\":\"0x7E0020\",\"scroll_x\":\"0x7E00E2\",\"scroll_y\":\"0x7E00E8\"}"},
 			{"RECORD", "Record video (.mp4 on Android, .avi/.gif), replay ring, or audio (.wav) to a file", "action (start/stop/status/replay_start/replay_stop/replay_dump); start: path (absolute), kind (mp4/avi/gif/wav, default from extension), codec (zmbv/cscd/raw), compression, camera, system_hud, input_hud, overwrite; replay_start: seconds, input_hud; replay_dump: path, overwrite; stop: kind (video/audio/all)", "{\"type\":\"RECORD\",\"action\":\"start\",\"path\":\"/tmp/clip.avi\",\"camera\":\"true\"}"},
 			{"OVERLAY", "Toggle zero-debugger WRAM debug overlay (hitboxes, dungeon collision, 16x16 grid)", "mask (0-7), hitboxes, collision, grid", "{\"type\":\"OVERLAY\",\"hitboxes\":\"true\"}"},
@@ -7402,7 +7580,7 @@ SocketResponse SocketServer::HandleHelp(Emulator* emu, const SocketCommand& cmd)
 		"READ", "READ16", "READBLOCK", "READBLOCK_BINARY", "WRITE", "WRITE16", "WRITEBLOCK",
 		"MEMORY_SIZE",
 		"CPU", "EVAL", "SET_PC", "DISASM", "BREAKPOINT", "TRACE", "BATCH",
-		"SCREENSHOT", "RECORD", "OVERLAY", "SAVESTATE", "SAVESTATE_LABEL", "LOADSTATE",
+		"SCREENSHOT", "AVI_RECORD", "AVI_STOP", "AVI_STATUS", "RECORD", "OVERLAY", "SAVESTATE", "SAVESTATE_LABEL", "LOADSTATE",
 		"SNAPSHOT", "DIFF", "SEARCH", "LABELS",
 		"P_WATCH", "P_LOG", "P_ASSERT",
 		"DEBUG_LOG",
