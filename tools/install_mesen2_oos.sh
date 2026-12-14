@@ -197,8 +197,18 @@ if [[ "$NEED_PRIV" -eq 1 ]]; then
   fi
 fi
 
-if [[ ! -d "$DEST_DIR" ]]; then
+if [[ ! -d "$DEST_DIR" && "$DRY_RUN" -eq 0 ]]; then
   $SUDO mkdir -p "$DEST_DIR"
+fi
+
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  python3 - "$SRC_APP" "$DEST_APP" <<'PY'
+import sys
+from pathlib import Path
+source, dest = (Path(p).resolve() for p in sys.argv[1:])
+if source == dest or source in dest.parents or dest in source.parents:
+    raise SystemExit('Source and destination overlap; installation stopped.')
+PY
 fi
 
 timestamp="$(date +"%Y%m%d-%H%M%S")-$$"
@@ -234,6 +244,10 @@ backup_or_remove() {
   local path="$1"
   local backup_root="$2"
   if [[ ! -d "$path" ]]; then
+    return 0
+  fi
+  if [[ -L "$path" ]]; then
+    echo "Keeping app alias: $path"
     return 0
   fi
   if [[ "$DO_BACKUP" -eq 1 ]]; then
@@ -329,7 +343,7 @@ if [[ "$DEPLOY_CORE" -eq 0 && "$DRY_RUN" -eq 0 ]]; then
 fi
 replacement_verified=1
 
-if [[ "$DO_SYMLINK" -eq 1 ]]; then
+if [[ "$DO_SYMLINK" -eq 1 && "$DEST_NAME" != Mesen.app ]]; then
   link_path="${DEST_DIR}/Mesen.app"
   if [[ -e "$link_path" && ! -L "$link_path" && "$SYMLINK_FORCE" -eq 0 ]]; then
     echo "Symlink target exists and is not a symlink: $link_path" >&2
