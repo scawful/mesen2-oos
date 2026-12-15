@@ -358,6 +358,9 @@ private:
 	static SocketResponse HandleLoadScript(Emulator* emu, const SocketCommand& cmd);
 	static SocketResponse HandleExecLua(Emulator* emu, const SocketCommand& cmd);
 	static SocketResponse HandleScreenshot(Emulator* emu, const SocketCommand& cmd);
+	static SocketResponse HandleAviRecord(Emulator* emu, const SocketCommand& cmd);
+	static SocketResponse HandleAviStop(Emulator* emu, const SocketCommand& cmd);
+	static SocketResponse HandleAviStatus(Emulator* emu, const SocketCommand& cmd);
 	static SocketResponse HandleOverlay(Emulator* emu, const SocketCommand& cmd);
 	static SocketResponse HandleGetCpuState(Emulator* emu, const SocketCommand& cmd);
 	static SocketResponse HandleStateInspector(Emulator* emu, const SocketCommand& cmd);

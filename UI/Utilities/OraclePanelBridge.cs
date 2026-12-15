@@ -257,7 +257,8 @@ namespace Mesen.Utilities
 			new() { Group = "Oracle Items", Key = "bombchu_ammo", Label = "Bombchus", Address = 0x7EF3B0, Choices = ChoiceList((0, "0"), (5, "5"), (10, "10"), (20, "20")) },
 			new() { Group = "Oracle Items", Key = "dekusticks", Label = "Deku Sticks", Address = 0x7EF395, Choices = ChoiceList((0, "0"), (1, "1"), (5, "5"), (10, "10")) },
 			new() { Group = "Dungeon Keys", Key = "keys_1c", Label = "Keys Dungeon $1C", Address = 0x7EF450, Choices = ChoiceList(Enumerable.Range(0, 10).Select(k => (k, $"{k}")).ToArray()) },
-			new() { Group = "Dungeon Keys", Key = "keys_1e", Label = "Keys Dungeon $1E", Address = 0x7EF451, Choices = ChoiceList(Enumerable.Range(0, 10).Select(k => (k, $"{k}")).ToArray()) }
+			new() { Group = "Dungeon Keys", Key = "keys_1e", Label = "Keys Dungeon $1E", Address = 0x7EF451, Choices = ChoiceList(Enumerable.Range(0, 10).Select(k => (k, $"{k}")).ToArray()) },
+			new() { Group = "Stats", Key = "heartpieces", Label = "Heart Pieces", Address = 0x7EF36B, Choices = ChoiceList((0, "0"), (1, "1"), (2, "2"), (3, "3")) }
 		};
 
 		private static readonly List<FlagBitDef> FlagToggleDefs = new() {
@@ -360,6 +361,7 @@ namespace Mesen.Utilities
 			["book"] = 0x7EF34E, ["somaria"] = 0x7EF350, ["stonemask"] = 0x7EF352, ["mirror"] = 0x7EF353, ["gloves"] = 0x7EF354,
 			["boots"] = 0x7EF355, ["flippers"] = 0x7EF356, ["moonpearl"] = 0x7EF357, ["wolfmask"] = 0x7EF358, ["sword"] = 0x7EF359,
 			["shield"] = 0x7EF35A, ["armor"] = 0x7EF35B, ["rupees"] = RupeesAddr, ["health"] = HealthCurrentAddr, ["maxhealth"] = HealthMaxAddr,
+			["heartpieces"] = 0x7EF36B,
 			["magic"] = MagicAddr, ["arrows"] = 0x7EF377, ["keys"] = 0x7EF36F,
 			// Oracle RC inventory: 0 is absent, 2 is an empty bottle, 3..10 are contents.
 			["bottle1"] = 0x7EF35C, ["bottle2"] = 0x7EF35D, ["bottle3"] = 0x7EF35E, ["bottle4"] = 0x7EF35F,
@@ -485,7 +487,9 @@ namespace Mesen.Utilities
 					["bow"] = 0, ["boomerang"] = 0, ["hookshot"] = 0, ["bombs"] = 0, ["powder"] = 0, ["firerod"] = 0,
 					["icerod"] = 0, ["lamp"] = 0, ["hammer"] = 0, ["flute"] = 0, ["ocarina_song"] = 0, ["feather"] = 0,
 					["book"] = 0, ["somaria"] = 0, ["mirror"] = 0, ["zoramask"] = 0, ["dekumask"] = 0, ["bunnymask"] = 0,
-					["stonemask"] = 0, ["wolfmask"] = 0, ["sword"] = 0, ["shield"] = 0, ["armor"] = 0, ["gloves"] = 0,
+					["stonemask"] = 0, ["wolfmask"] = 0, ["garomask"] = 0, ["stalfosmask"] = 0, ["frogmask"] = 0, ["fiercedeitymask"] = 0,
+					["portalrod"] = 0, ["byrna"] = 0, ["bombchu"] = 0, ["switchhook"] = 0,
+					["sword"] = 0, ["shield"] = 0, ["armor"] = 0, ["gloves"] = 0,
 					["boots"] = 0, ["flippers"] = 0, ["moonpearl"] = 0, ["health"] = 48, ["maxhealth"] = 48, ["magic"] = 128,
 					["rupees"] = 0, ["arrows"] = 0, ["keys"] = 0
 				},
@@ -493,7 +497,8 @@ namespace Mesen.Utilities
 					["gamestate"] = 0, ["oosprog"] = 0, ["oosprog2"] = 0, ["crystals"] = 0, ["pendants"] = 0, ["sidequest"] = 0,
 					["makutree"] = 0, ["dekuquest"] = 0, ["zoraquest"] = 0, ["intro"] = 0, ["hall"] = 0, ["pendant"] = 0,
 					["mastersword"] = 0, ["fortress"] = 0, ["impa"] = 0, ["sanctuary"] = 0, ["kydrog"] = 0, ["bookflag"] = 0,
-					["d1"] = 0, ["d2"] = 0, ["d3"] = 0, ["d4"] = 0, ["d5"] = 0, ["d6"] = 0, ["d7"] = 0,
+					["d1"] = 0, ["d2"] = 0, ["d3"] = 0, ["d4"] = 0, ["d5"] = 0, ["d6"] = 0, ["d7"] = 0, ["d8"] = 0,
+					["songbits"] = 0, ["skysoaring"] = 0, ["travelspots"] = 0,
 					["wisdom"] = 0, ["power"] = 0, ["courage"] = 0, ["masksalesman"] = 0, ["dekufound"] = 0, ["goronquest"] = 0
 				}
 			}

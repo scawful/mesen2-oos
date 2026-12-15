@@ -10,7 +10,7 @@ Builds MesenCore via CMake and publishes the macOS UI bundle.
 Options:
   -j, --jobs N      Parallel build jobs (default: 8)
   --install         Install app bundle after publish
-  --install-args .. Pass-through args to install_mesen2_oos.sh
+  --install-args .. Pass all remaining args to install_mesen2_oos.sh (must be last)
   -h, --help        Show this help
 EOF
 }
@@ -33,10 +33,8 @@ while [[ $# -gt 0 ]]; do
       ;;
     --install-args)
       shift
-      while [[ $# -gt 0 && "$1" != --* ]]; do
-        INSTALL_ARGS+=("$1")
-        shift
-      done
+      INSTALL_ARGS=("$@")
+      break
       ;;
     -h|--help)
       usage
@@ -134,5 +132,7 @@ codesign --force --deep --sign - --preserve-metadata=identifier,flags,runtime "$
 cmp "$CORE_LIB" "$APP/Contents/MacOS/MesenCore.dylib"
 
 if [[ "${DO_INSTALL}" -eq 1 ]]; then
-  "${ROOT_DIR}/tools/install_mesen2_oos.sh" "${INSTALL_ARGS[@]}"
+  "${ROOT_DIR}/tools/install_mesen2_oos.sh" \
+    --source "$APP" \
+    --core "$CORE_LIB" ${INSTALL_ARGS[@]+"${INSTALL_ARGS[@]}"}
 fi

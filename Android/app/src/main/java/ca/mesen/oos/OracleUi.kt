@@ -46,6 +46,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -128,8 +130,17 @@ private enum class Key { UP, DOWN, LEFT, RIGHT, A, B, X, Y, L, R, START }
  */
 class OracleUi internal constructor(
     private val host: Host,
+    private val restoreState: (Int, String?) -> Boolean,
     private val postMain: (Runnable) -> Unit,
 ) {
+    internal constructor(host: Host, postMain: (Runnable) -> Unit) : this(host, { slot, path ->
+        if (slot == SaveStateSlots.AUTO_SLOT) {
+            path != null && MesenNative.loadStateFile(path)
+        } else {
+            MesenNative.loadState(slot)
+        }
+    }, postMain)
+
     constructor(host: Host) : this(host, mainPoster())
 
     interface Host {
@@ -504,11 +515,7 @@ class OracleUi internal constructor(
     }
 
     private fun loadEntry(entry: SaveStateSlots.Entry): Boolean =
-        if (entry.slot == SaveStateSlots.AUTO_SLOT) {
-            entry.file != null && MesenNative.loadStateFile(entry.file.path)
-        } else {
-            MesenNative.loadState(entry.slot)
-        }
+        restoreState(entry.slot, entry.file?.path)
 
     // ---- library -----------------------------------------------------------
 
@@ -593,6 +600,17 @@ class OracleUi internal constructor(
         }
         if (card.entry.olderCopies.isNotEmpty()) {
             out.add(LibAction("Prune ${card.entry.olderCopies.size}") { pruneOlderCopies(card) })
+        }
+        if (!isCurrent(card)) {
+            out.add(LibAction("Remove") {
+                ask(
+                    "Remove ${card.entry.channel}?",
+                    "Deletes ${card.file.name} and rollback/sidecar files. Battery save (.srm) is kept.",
+                    "Remove"
+                ) {
+                    removeChannel(card)
+                }
+            })
         }
         return out
     }
@@ -699,6 +717,46 @@ class OracleUi internal constructor(
             } else {
                 libAction = 0
                 status = summary
+            }
+        }
+    }
+
+    private fun removeChannel(card: RomCard) {
+        if (isCurrent(card)) {
+            status = "Cannot remove the active ROM."
+            return
+        }
+        val gen = cardsGen.incrementAndGet()
+        var snapshot: LibrarySnapshot? = null
+        work("Removing ${card.entry.channel}…", {
+            val targets = buildList {
+                add(card.entry.file)
+                add(RomLibrary.sidecar(card.entry.file))
+                card.entry.previous?.let { add(it) }
+                add(RomLibrary.previousSidecar(card.entry.file))
+                for (old in card.entry.olderCopies) {
+                    add(old)
+                    add(RomLibrary.sidecar(old))
+                }
+            }
+            var failed: String? = null
+            for (f in targets) {
+                if (f.exists() && !f.delete()) {
+                    failed = "Could not delete ${f.name}."
+                }
+            }
+            snapshot = scanCardsSnapshot()
+            failed
+        }) { problem ->
+            val scanned = snapshot
+            if (scanned != null && gen == cardsGen.get()) {
+                applyCardsSnapshot(scanned, selectCurrent = false)
+            }
+            if (problem != null) {
+                status = problem
+            } else {
+                libAction = 0
+                status = "Removed ${card.entry.channel} (save kept)"
             }
         }
     }
@@ -1176,17 +1234,15 @@ class OracleUi internal constructor(
         }
     }
 
+    private fun currentStatePath(slot: Int): String? =
+        if (slot == SaveStateSlots.AUTO_SLOT) {
+            host.saveStatePath(1)?.replace(Regex("_1\\.mss$"), "_${SaveStateSlots.AUTO_SLOT}.mss")
+        } else {
+            host.saveStatePath(slot)
+        }
+
     private fun loadStatesSnapshot(): List<SaveStateSlots.Entry> {
-        if (!host.nativeReady()) {
-            return slotList { null }
-        }
-        return slotList { slot ->
-            if (slot == SaveStateSlots.AUTO_SLOT) {
-                host.saveStatePath(1)?.replace(Regex("_1\\.mss$"), "_${SaveStateSlots.AUTO_SLOT}.mss")
-            } else {
-                host.saveStatePath(slot)
-            }
-        }
+        return if (host.nativeReady()) slotList(::currentStatePath) else slotList { null }
     }
 
     private fun refreshStates() {
@@ -1472,6 +1528,15 @@ class OracleUi internal constructor(
         status = ""
     }
 
+    internal fun selectStateSlot(index: Int): Boolean {
+        if (busy || confirm != null || screen != Screen.MENU || railItem != RailItem.STATES ||
+            currentPageSlots().getOrNull(index) == null) return false
+        inPanel = true
+        slotIndex = index
+        status = ""
+        return true
+    }
+
     private fun slotKey(key: Key) {
         val slots = currentPageSlots()
         val n = slots.size
@@ -1489,7 +1554,7 @@ class OracleUi internal constructor(
                 else if (slotIndex / 4 < (n - 1) / 4) slotIndex = n - 1
             }
             Key.A -> slots.getOrNull(slotIndex)?.let {
-                if (statesSaveMode) saveSlot(it) else loadSlot(it)
+                if (statesSaveMode) saveSlot(it) else requestSlotRestore(it)
             }
             Key.Y -> slots.getOrNull(slotIndex)?.let { deleteSlot(it) }
             else -> {}
@@ -1545,18 +1610,32 @@ class OracleUi internal constructor(
         if (entry.occupied) ask("Overwrite Slot $slot?", "Replaces ${caption(entry)}.", "Overwrite", doSave) else doSave()
     }
 
-    private fun loadSlot(entry: SaveStateSlots.Entry) {
+    private fun requestSlotRestore(entry: SaveStateSlots.Entry) {
+        if (busy || confirm != null) return
         if (!host.nativeReady()) {
             status = "Emulator starting…"
             return
         }
+        val name = slotName(entry.slot)
         if (!entry.occupied) {
-            status = "Slot ${entry.slot} empty"
+            status = "$name empty"
             return
         }
+        ask("Load $name?", "${caption(entry)} · Replaces current gameplay.", "Load") {
+            loadSlot(entry)
+        }
+    }
+
+    private fun loadSlot(entry: SaveStateSlots.Entry) {
         val name = slotName(entry.slot)
         var warning: String? = null
         work("Loading $name…", {
+            if (!host.nativeReady()) return@work "Emulator not ready."
+            val file = entry.file
+            if (file == null || currentStatePath(entry.slot) != file.path ||
+                !file.isFile || file.length() != entry.size || file.lastModified() != entry.modified) {
+                return@work "$name changed. Reopen States to refresh."
+            }
             warning = mismatchWarnings.check(entry, currentBuildId())
             if (loadEntry(entry)) null else "$name failed to load."
         }) { problem ->
@@ -3066,15 +3145,23 @@ class OracleUi internal constructor(
                                     saving = statesSaveMode,
                                     modifier = Modifier.weight(1f).fillMaxHeight(),
                                 ) {
-                                    if (busy) return@SlotCard
-                                    inPanel = true
-                                    slotIndex = i
-                                    if (statesSaveMode) saveSlot(entry) else loadSlot(entry)
+                                    if (selectStateSlot(i) && statesSaveMode) saveSlot(entry)
                                 }
                             }
                         }
                     }
                 }
+            }
+            if (!statesSaveMode) {
+                val selected = slots.getOrNull(slotIndex)?.takeIf { inPanel && it.occupied && !busy }
+                Spacer(Modifier.height(8.dp))
+                ActionButton(
+                    label = selected?.let { "Load ${slotName(it.slot)}" } ?: "Select a saved state",
+                    filled = selected != null,
+                    outlined = false,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = selected?.let { entry -> { requestSlotRestore(entry) } },
+                )
             }
         }
     }
@@ -3091,11 +3178,18 @@ class OracleUi internal constructor(
         val touch = remember { MutableInteractionSource() }
         val slotLabel = if (entry.slot == SaveStateSlots.AUTO_SLOT) "Auto" else "Slot ${entry.slot}"
         val shortTime = if (!entry.occupied) (if (saving) "Tap Save" else "Empty") else clock(entry.modified)
+        val slotSelected = selected
         Column(
             modifier.clip(RoundedCornerShape(10.dp))
                 .background(if (selected) Pal.PANEL2 else Pal.PANEL)
                 .border(if (selected) 1.5.dp else 1.dp, if (selected) Pal.ACCENT else Pal.LINE, RoundedCornerShape(10.dp))
-                .clickable(interactionSource = touch, indication = null, onClick = onClick)
+                .semantics { this.selected = slotSelected }
+                .clickable(
+                    interactionSource = touch,
+                    indication = null,
+                    onClickLabel = if (saving) "Save $slotLabel" else "Select $slotLabel",
+                    onClick = onClick,
+                )
                 .padding(5.dp),
         ) {
             Thumb(

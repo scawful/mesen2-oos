@@ -491,6 +491,65 @@ class OracleUiAsyncTest {
     }
 
     @Test
+    fun statesPreviewAndCancelNeverRestoreUntilExplicitConfirmation() {
+        val temp = Files.createTempDirectory("oracle-ui-states-restore").toFile()
+        val states = File(temp, "SaveStates").apply { mkdirs() }
+        val saves = File(temp, "Saves").apply { mkdirs() }
+        val state = File(states, "test_2.mss").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val host = TestHost(File(temp, "Roms").apply { mkdirs() }, states, saves).apply { ready = true }
+        val loads = mutableListOf<Pair<Int, String?>>()
+        val mainQueue = ConcurrentLinkedQueue<Runnable>()
+        val ui = OracleUi(host, { slot, path -> loads.add(slot to path); true }) { mainQueue.add(it) }
+        ui.openMenu()
+        pump(mainQueue) { !ui.isLoadingStates && ui.stateSlotsCount == 10 }
+        repeat(RailItem.STATES.ordinal) { ui.onKey(KeyEvent.KEYCODE_DPAD_DOWN, 0) }
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_A, 0)
+
+        // Same selection method used by touching a thumbnail.
+        assertTrue(ui.selectStateSlot(1))
+        assertFalse(ui.isBusy)
+        assertTrue(loads.isEmpty())
+
+        // A requests a restore; the sheet defaults to Cancel. Held A is ignored.
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_A, 0)
+        assertFalse(ui.isBusy)
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_A, 1)
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_A, 0)
+        assertFalse(ui.isBusy)
+        assertEquals(Screen.MENU, ui.screen)
+        assertTrue(loads.isEmpty())
+
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_A, 0)
+        ui.onBack()
+        assertFalse(ui.isBusy)
+        assertEquals(Screen.MENU, ui.screen)
+        assertTrue(loads.isEmpty())
+
+        // A replaced file is refused even after confirming the old preview.
+        ui.onKey(KeyEvent.KEYCODE_ENTER, 0)
+        state.appendBytes(byteArrayOf(4))
+        ui.onKey(KeyEvent.KEYCODE_DPAD_RIGHT, 0)
+        ui.onKey(KeyEvent.KEYCODE_DPAD_CENTER, 0)
+        pump(mainQueue) { !ui.isBusy && ui.currentStatus == "Slot 2 changed. Reopen States to refresh." }
+        assertEquals(Screen.MENU, ui.screen)
+        assertTrue(loads.isEmpty())
+
+        // A new Auto entry proves the fresh scan has arrived before reselecting Slot 2.
+        File(states, "test_${SaveStateSlots.AUTO_SLOT}.mss").writeBytes(byteArrayOf(5))
+        ui.openMenu()
+        repeat(RailItem.STATES.ordinal) { ui.onKey(KeyEvent.KEYCODE_DPAD_DOWN, 0) }
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_A, 0)
+        pump(mainQueue) { !ui.isLoadingStates && ui.stateSlotsCount == 11 }
+        assertTrue(ui.selectStateSlot(2))
+        ui.onKey(KeyEvent.KEYCODE_ENTER, 0)
+        ui.onKey(KeyEvent.KEYCODE_DPAD_RIGHT, 0)
+        ui.onKey(KeyEvent.KEYCODE_DPAD_CENTER, 0)
+        pump(mainQueue) { !ui.isBusy && ui.screen == Screen.CLOSED }
+        assertEquals(listOf(2 to state.path), loads)
+        assertEquals(1, host.uiClosedCalls)
+    }
+
+    @Test
     fun statesPanelTogglesLoadAndSaveModes() {
         val temp = Files.createTempDirectory("oracle-ui-states").toFile()
         val roms = File(temp, "Roms").apply { mkdirs() }
