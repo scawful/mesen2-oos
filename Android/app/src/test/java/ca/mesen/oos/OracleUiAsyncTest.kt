@@ -23,6 +23,9 @@ class OracleUiAsyncTest {
     ) : OracleUi.Host {
         var ready = false
         var currentRom: String? = null
+        var currentRomSha: String = ""
+        var currentBuild: String = ""
+        var activeThemeId: String = OracleTheme.TWILIGHT.id
         var uiOpenedCalls = 0
         var uiClosedCalls = 0
         var bootCalls = ArrayList<String>()
@@ -33,7 +36,7 @@ class OracleUiAsyncTest {
         var replayActive = false
         var overlayMask = 0
         var steppedFrames = 0
-        val toggleValues = hashMapOf("r2_capture" to false)
+        val toggleValues = hashMapOf("r2_capture" to false, "touch_menu" to false)
         val activeCheatAddrs = HashMap<Int, Int>()
         val warpedTargets = ArrayList<Progression.Checkpoint>()
         val fakeMemory = object : Inventory.Memory {
@@ -90,6 +93,10 @@ class OracleUiAsyncTest {
             })
         }
         override fun currentRomPath(): String? = currentRom
+        override fun currentRomSha256(): String = currentRomSha
+        override fun currentRomBuild(): String = currentBuild
+        override fun themeId(): String = activeThemeId
+        override fun setThemeId(id: String) { activeThemeId = id }
         override fun batterySaveLabel(rom: File): String = batteryLabelHook(rom)
         override fun romSourceLabel(rom: File): String = "app"
         override fun statesDir(): File = statesDirFile
@@ -185,11 +192,11 @@ class OracleUiAsyncTest {
     @Test
     fun railHasCompactSixEntries() {
         assertEquals(
-            listOf("Resume", "Play & Warps", "States", "Cheats & Gear", "Capture", "ROMs & Settings"),
+            listOf("Play", "Warps & Jump-Ins", "States", "Cheats & Gear", "Capture", "Settings"),
             RailItem.values().map { it.label },
         )
         assertEquals(
-            listOf("Featured", "Overworld", "Dungeons", "Bosses", "Rooms"),
+            listOf("b102 States", "Featured", "Dungeons", "Bosses", "Overworld", "Rooms"),
             WarpCategory.values().map { it.label },
         )
     }
@@ -221,7 +228,10 @@ class OracleUiAsyncTest {
         ui.openLibrary()
         val openElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0)
         assertTrue("openLibrary must return immediately without waiting for scan", openElapsedMs < 250)
-        assertEquals(Screen.LIBRARY, ui.screen)
+        // Unified single console screen: openLibrary() enters MENU directly on Play panel.
+        assertEquals(Screen.MENU, ui.screen)
+        assertEquals(RailItem.RESUME, ui.currentRailItem)
+        assertTrue(ui.isInPanel)
         assertEquals(1, host.uiOpenedCalls)
         assertTrue(ui.isLoadingLibrary)
         assertTrue(firstScanStarted.await(5, TimeUnit.SECONDS))
@@ -268,9 +278,9 @@ class OracleUiAsyncTest {
         ui.onKey(KeyEvent.KEYCODE_BUTTON_A, 0)
         assertEquals("Live", ui.currentCheatTabName)
 
-        // Switch from Live -> Items -> Songs rapidly via R1.
-        ui.onKey(KeyEvent.KEYCODE_BUTTON_R1, 0)
-        ui.onKey(KeyEvent.KEYCODE_BUTTON_R1, 0)
+        // Switch from Live -> Items -> Songs rapidly via X (L1/R1 switches top-level rail).
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_X, 0)
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_X, 0)
         assertEquals("Songs", ui.currentCheatTabName)
 
         metaGate.countDown()
@@ -390,7 +400,8 @@ class OracleUiAsyncTest {
         ui.onKey(KeyEvent.KEYCODE_BUTTON_A, 0)
         pump(mainQueue) { !ui.isBusy && host.tools.activeCheatCount() == 0 }
 
-        // Row 3 col 0 = Step +1f, Row 4 col 0 = Hitboxes overlay (0x01).
+        // Row 4 col 0 = Step +1f (row 2 = actGear, row 3 = Time/Spawn), Row 5 col 0 = Hitboxes overlay (0x01).
+        ui.onKey(KeyEvent.KEYCODE_DPAD_DOWN, 0)
         ui.onKey(KeyEvent.KEYCODE_DPAD_DOWN, 0)
         ui.onKey(KeyEvent.KEYCODE_DPAD_DOWN, 0)
         repeat(3) { ui.onKey(KeyEvent.KEYCODE_DPAD_LEFT, 0) }
@@ -456,22 +467,25 @@ class OracleUiAsyncTest {
         assertEquals(WarpCategory.FEATURED, ui.currentWarpCategory)
         assertEquals(0, ui.currentWarpIndex)
 
-        // Category pills via R1: Featured -> Overworld -> Dungeons -> Bosses -> Rooms.
-        ui.onKey(KeyEvent.KEYCODE_BUTTON_R1, 0)
-        assertEquals(WarpCategory.OVERWORLD, ui.currentWarpCategory)
-        assertTrue(ui.currentWarpTags.contains("OW $30"))
-        ui.onKey(KeyEvent.KEYCODE_BUTTON_R1, 0)
+        // Category pills via X: Featured -> Dungeons -> Bosses -> Overworld -> Rooms -> States -> Featured.
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_X, 0)
         assertEquals(WarpCategory.DUNGEONS, ui.currentWarpCategory)
-        ui.onKey(KeyEvent.KEYCODE_BUTTON_R1, 0)
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_X, 0)
         assertEquals(WarpCategory.BOSSES, ui.currentWarpCategory)
         assertTrue(ui.currentWarpTitles.contains("Manhandla"))
-        ui.onKey(KeyEvent.KEYCODE_BUTTON_R1, 0)
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_X, 0)
+        assertEquals(WarpCategory.OVERWORLD, ui.currentWarpCategory)
+        assertTrue(ui.currentWarpTags.contains("OW $30"))
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_X, 0)
         assertEquals(WarpCategory.ROOMS, ui.currentWarpCategory)
         ui.onKey(KeyEvent.KEYCODE_DPAD_RIGHT, 0) // step FallRoom 0 -> 1
         assertEquals(1, ui.currentFallRoomId)
 
-        // Cycle back to Featured (5 shortcuts + featured OW $30 Docks = 6 cards).
-        ui.onKey(KeyEvent.KEYCODE_BUTTON_R1, 0)
+        // Cycle through States -> Featured (5 shortcuts + featured OW $30 Docks = 6 cards).
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_X, 0)
+        assertEquals(WarpCategory.STATES, ui.currentWarpCategory)
+        assertEquals(5, ui.currentWarpCount)
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_X, 0)
         assertEquals(WarpCategory.FEATURED, ui.currentWarpCategory)
         assertEquals(6, ui.currentWarpCount)
         ui.onKey(KeyEvent.KEYCODE_DPAD_RIGHT, 0)
@@ -562,14 +576,14 @@ class OracleUiAsyncTest {
         repeat(RailItem.STATES.ordinal) { ui.onKey(KeyEvent.KEYCODE_DPAD_DOWN, 0) }
         ui.onKey(KeyEvent.KEYCODE_BUTTON_A, 0)
         assertFalse(ui.currentStatesSaveMode)
-        ui.onKey(KeyEvent.KEYCODE_BUTTON_R1, 0)
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_X, 0)
         assertTrue(ui.currentStatesSaveMode)
-        ui.onKey(KeyEvent.KEYCODE_BUTTON_L1, 0)
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_X, 0)
         assertFalse(ui.currentStatesSaveMode)
     }
 
     @Test
-    fun romsAndSettingsReloadsCurrentRomAndTogglesZrModeWithFastForwardDefault() {
+    fun unifiedSettingsSwitchesThemesAndTogglesTouchMenuDefaultOff() {
         val temp = Files.createTempDirectory("oracle-ui-settings").toFile()
         val roms = File(temp, "Roms").apply { mkdirs() }
         val states = File(temp, "SaveStates").apply { mkdirs() }
@@ -580,6 +594,7 @@ class OracleUiAsyncTest {
             ready = true
             currentRom = rom.path
         }
+        assertFalse(host.setting("touch_menu"))
         assertFalse(host.setting("r2_capture"))
 
         val mainQueue = ConcurrentLinkedQueue<Runnable>()
@@ -587,21 +602,26 @@ class OracleUiAsyncTest {
         ui.openMenu()
         pump(mainQueue) { !ui.isLoadingLibrary && ui.cardChannels.size == 1 }
 
-        repeat(RailItem.SETTINGS.ordinal) { ui.onKey(KeyEvent.KEYCODE_DPAD_DOWN, 0) }
-        ui.onKey(KeyEvent.KEYCODE_BUTTON_A, 0) // enter SETTINGS at section 0 col 0 (Reload ROM)
+        // L1/R1 switches top-level rail sections cleanly from anywhere: Play -> Settings via L1.
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_L1, 0)
+        assertEquals(RailItem.SETTINGS, ui.currentRailItem)
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_A, 0) // enter SETTINGS at section 0 (Color Scheme swatches)
+        assertEquals(OracleTheme.TWILIGHT, ui.currentTheme)
+        ui.onKey(KeyEvent.KEYCODE_DPAD_RIGHT, 0) // Shattered Crown
         ui.onKey(KeyEvent.KEYCODE_BUTTON_A, 0)
-        assertTrue(ui.isBusy)
-        pump(mainQueue) { !ui.isBusy && ui.screen == Screen.CLOSED }
-        assertEquals(listOf(rom.path), host.bootCalls)
+        assertEquals(OracleTheme.CROWN, ui.currentTheme)
+        assertEquals("crown", host.activeThemeId)
 
-        // Re-open menu, go to SETTINGS -> down through ROM strip to Settings grid cell 2 (ZR Mode).
-        ui.openMenu()
-        pump(mainQueue) { !ui.isLoadingLibrary }
-        repeat(RailItem.SETTINGS.ordinal) { ui.onKey(KeyEvent.KEYCODE_DPAD_DOWN, 0) }
+        // Down to section 1 index 0 = Touch Menu (default OFF).
+        ui.onKey(KeyEvent.KEYCODE_DPAD_DOWN, 0)
         ui.onKey(KeyEvent.KEYCODE_BUTTON_A, 0)
-        ui.onKey(KeyEvent.KEYCODE_DPAD_DOWN, 0) // section 1 (ROM strip)
-        ui.onKey(KeyEvent.KEYCODE_DPAD_DOWN, 0) // section 2 (settings grid index 0: Sticky FF)
-        ui.onKey(KeyEvent.KEYCODE_DPAD_DOWN, 0) // index 2: ZR Mode
+        assertTrue(host.setting("touch_menu"))
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_A, 0)
+        assertFalse(host.setting("touch_menu"))
+
+        // Down + Right to index 3 = ZR Mode (default Fast Forward -> false).
+        ui.onKey(KeyEvent.KEYCODE_DPAD_DOWN, 0)
+        ui.onKey(KeyEvent.KEYCODE_DPAD_RIGHT, 0)
         ui.onKey(KeyEvent.KEYCODE_BUTTON_A, 0)
         assertTrue(host.setting("r2_capture"))
         ui.onKey(KeyEvent.KEYCODE_BUTTON_A, 0)
@@ -609,53 +629,53 @@ class OracleUiAsyncTest {
     }
 
     @Test
-    fun oracleHubSwitchesThreeTabsListsWarpsAndSavesAndColdBootsOnWarp() {
-        val temp = Files.createTempDirectory("oracle-ui-hub").toFile()
+    fun validOnlyShortcutsAutoEnablesAndFiltersStaleCards() {
+        val temp = Files.createTempDirectory("oracle-ui-valid").toFile()
         val roms = File(temp, "Roms").apply { mkdirs() }
         val states = File(temp, "SaveStates").apply { mkdirs() }
         val saves = File(temp, "Saves").apply { mkdirs() }
+        val playtest = File(temp, "Playtest").apply { mkdirs() }
         val mainRom = File(roms, "Oracle - Main.sfc").apply { writeBytes(byteArrayOf(1, 2, 3)) }
-        File(roms, "Oracle - Showcase.sfc").apply { writeBytes(byteArrayOf(4, 5, 6)) }
-        File(states, "Oracle - Main_1.mss").apply { writeBytes(byteArrayOf(9, 8, 7)) }
+        val b102Sha = "7899ac8440d4c924b51e78490ff668bd477b8369265509bda478f33d8e085e03"
+        val oldSha  = "1111111111111111111111111111111111111111111111111111111111111111"
 
-        val cpData = CheckpointData.parse(
-            "{\"checkpoints\":[]}",
-            "{\"entrances\":[],\"areas\":[{\"area\":\"0x33\",\"name\":\"Loom Beach\",\"via_room\":\"0x0104\"}]}",
+        val validDir = File(playtest, "01_captain").apply { mkdirs() }
+        File(validDir, "card.json").writeText(
+            "{\"id\":\"01_captain\",\"title\":\"Captain Phantom\",\"category\":\"Bosses\",\"rom_sha256\":\"$b102Sha\",\"build\":\"v0.9.0-b102\",\"order\":1}"
         )
-        val host = TestHost(roms, states, saves).apply {
+        File(validDir, "state.mss").writeBytes(byteArrayOf(1, 2, 3))
+
+        val staleDir = File(playtest, "02_old_boss").apply { mkdirs() }
+        File(staleDir, "card.json").writeText(
+            "{\"id\":\"02_old_boss\",\"title\":\"Old Boss\",\"category\":\"Bosses\",\"rom_sha256\":\"$oldSha\",\"build\":\"v0.9.0-b95\",\"order\":2}"
+        )
+        File(staleDir, "state.mss").writeBytes(byteArrayOf(4, 5, 6))
+
+        val host = TestHost(roms, states, saves, playtestDirFile = playtest).apply {
             ready = true
-            checkpointDataHook = { cpData }
-            batteryLabelHook = { "Heart 5 · Save ready" }
+            currentRom = mainRom.path
+            currentRomSha = b102Sha
+            currentBuild = "b102"
         }
         val mainQueue = ConcurrentLinkedQueue<Runnable>()
         val ui = OracleUi(host) { r -> mainQueue.add(r) }
 
-        ui.openLibrary()
-        pump(mainQueue) { !ui.isLoadingLibrary && !ui.isLoadingShortcuts && ui.cardChannels.size == 2 }
-        assertEquals(0, ui.currentHubTab)
+        ui.openMenu()
+        pump(mainQueue) { !ui.isLoadingShortcuts && ui.currentShortcuts.size == 2 && ui.isValidOnlyShortcuts }
 
-        // L1/R1 switches between Test ROMs -> Play & Warps -> States.
+        // Move via R1 directly to Warps & Jump-Ins, enter panel, filter to States.
         ui.onKey(KeyEvent.KEYCODE_BUTTON_R1, 0)
-        assertEquals(1, ui.currentHubTab)
-        assertEquals(1, ui.hubWarpCount)
-
-        ui.onKey(KeyEvent.KEYCODE_BUTTON_R1, 0)
-        assertEquals(2, ui.currentHubTab)
-        assertEquals(3, ui.hubSaveCount) // 1 occupied slot state + 2 ROM battery save rows
-
-        // Wrap forward & backward via L1/R1.
-        ui.onKey(KeyEvent.KEYCODE_BUTTON_R1, 0)
-        assertEquals(0, ui.currentHubTab)
-        ui.onKey(KeyEvent.KEYCODE_BUTTON_R1, 0)
-        assertEquals(1, ui.currentHubTab)
-
-        // Launch built-in area warp while cold: boots active Oracle ROM first, then warps.
+        assertEquals(RailItem.PLAY, ui.currentRailItem)
         ui.onKey(KeyEvent.KEYCODE_BUTTON_A, 0)
-        assertTrue(ui.isBusy)
-        pump(mainQueue) { !ui.isBusy && ui.screen == Screen.CLOSED }
-        assertEquals(listOf(mainRom.path), host.bootCalls)
-        assertEquals(1, host.warpedTargets.size)
-        assertEquals(0x33, host.warpedTargets[0].target)
+        // Cycle Featured -> Dungeons -> Bosses -> Overworld -> Rooms -> States (5 presses of X).
+        repeat(5) { ui.onKey(KeyEvent.KEYCODE_BUTTON_X, 0) }
+        assertEquals(WarpCategory.STATES, ui.currentWarpCategory)
+        assertEquals(listOf("Captain Phantom"), ui.currentWarpTitles)
+
+        // Pressing Y toggles Valid Only OFF so both valid and stale cards appear.
+        ui.onKey(KeyEvent.KEYCODE_BUTTON_Y, 0)
+        assertFalse(ui.isValidOnlyShortcuts)
+        assertEquals(listOf("Captain Phantom", "Old Boss"), ui.currentWarpTitles)
     }
 
     @Test

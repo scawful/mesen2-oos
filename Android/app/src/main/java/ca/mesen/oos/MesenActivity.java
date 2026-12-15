@@ -69,6 +69,8 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
     private static final String PREF_REPLAY_BUF = "replay_buffer";
     private static final String PREF_TURBO_SPEED = "turbo_speed";
     private static final String PREF_R2_CAPTURE = "r2_capture_mode";
+    private static final String PREF_TOUCH_MENU = "touch_menu";
+    private static final String PREF_THEME = "ui_theme";
     private static final String HOME_SHORTCUT_ID = "oracle-open";
     private static final String HOME_SHORTCUT_PINNED = "ca.mesen.oos.HOME_SHORTCUT_PINNED";
     private static final String HOME_REQUEST_TOKEN = "home_request_token";
@@ -147,6 +149,11 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
     private volatile boolean mR2CaptureMode = false;
     private volatile boolean mRecordInputHud;
     private volatile boolean mReplayBufferEnabled;
+    private volatile boolean mTouchMenu = false;
+    private volatile String mThemeId = "twilight";
+    private final Object mRomHashLock = new Object();
+    private String mCachedRomHashKey = "";
+    private String mCachedRomSha256 = "";
     private volatile int mOverlayMask;
     private boolean mFastForwardHeld;
     private boolean mFastForwardKeyHeld;
@@ -329,6 +336,11 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
         mR2CaptureMode = prefs.getBoolean(PREF_R2_CAPTURE, false);
         mRecordInputHud = prefs.getBoolean(PREF_REC_HUD, false);
         mReplayBufferEnabled = prefs.getBoolean(PREF_REPLAY_BUF, false);
+        mTouchMenu = prefs.getBoolean(PREF_TOUCH_MENU, false);
+        mThemeId = prefs.getString(PREF_THEME, "twilight");
+        if (mThemeId == null || mThemeId.trim().isEmpty()) {
+            mThemeId = "twilight";
+        }
         mTurboSpeed = FrameRateTracker.sanitizeTurboSpeed(
                 prefs.getInt(PREF_TURBO_SPEED, FrameRateTracker.DEFAULT_TURBO_SPEED));
         attachHud();
@@ -483,7 +495,7 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
     public void onBackPressed() {
         if (mUiVisible) {
             mUi.onBack();
-        } else {
+        } else if (mTouchMenu) {
             openQuickMenu();
         }
     }
@@ -491,11 +503,21 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
-        if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_BUTTON_MODE) {
+        if (code == KeyEvent.KEYCODE_BUTTON_MODE) {
             if (event.getAction() == KeyEvent.ACTION_UP) {
                 if (mUiVisible) {
                     mUi.onBack();
                 } else {
+                    openQuickMenu();
+                }
+            }
+            return true;
+        }
+        if (code == KeyEvent.KEYCODE_BACK) {
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                if (mUiVisible) {
+                    mUi.onBack();
+                } else if (mTouchMenu) {
                     openQuickMenu();
                 }
             }
@@ -629,8 +651,7 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
         mHud.setBackgroundResource(R.drawable.hud_scrim);
         mHud.setPadding(padH, padV, padH, padV);
         mHud.setFocusable(false);
-        mHud.setClickable(true);
-        mHud.setOnClickListener(v -> openQuickMenu());
+        mHud.setClickable(false);
         mHud.setVisibility(View.GONE);
 
         LinearLayout top = new LinearLayout(this);
@@ -690,8 +711,7 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
         badgeBg.setCornerRadius(6 * dp);
         mRecBadge.setBackground(badgeBg);
         mRecBadge.setFocusable(false);
-        mRecBadge.setClickable(true);
-        mRecBadge.setOnClickListener(v -> openQuickMenu());
+        mRecBadge.setClickable(false);
         mRecBadge.setVisibility(View.GONE);
         RelativeLayout.LayoutParams recLp = new RelativeLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -700,6 +720,24 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
         int rMargin = Math.round(8 * dp);
         recLp.setMargins(rMargin, rMargin, rMargin, rMargin);
         mLayout.addView(mRecBadge, recLp);
+        applyTouchMenuState();
+    }
+
+    private void applyTouchMenuState() {
+        final boolean enabled = mTouchMenu;
+        View.OnClickListener listener = enabled ? v -> {
+            if (mTouchMenu) {
+                openQuickMenu();
+            }
+        } : null;
+        if (mHud != null) {
+            mHud.setOnClickListener(listener);
+            mHud.setClickable(enabled);
+        }
+        if (mRecBadge != null) {
+            mRecBadge.setOnClickListener(listener);
+            mRecBadge.setClickable(enabled);
+        }
     }
 
     private void attachOracleUi() {
@@ -838,6 +876,54 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
             }
         }
         return null;
+    }
+
+    @Override
+    public String currentRomSha256() {
+        String path = currentRomPath();
+        if (path == null || path.isEmpty()) {
+            return "";
+        }
+        File file = new File(path);
+        if (!file.isFile()) {
+            return "";
+        }
+        String key = file.getPath() + "|" + file.length() + "|" + file.lastModified();
+        synchronized (mRomHashLock) {
+            if (key.equals(mCachedRomHashKey) && !mCachedRomSha256.isEmpty()) {
+                return mCachedRomSha256;
+            }
+        }
+        String sha = PlaytestShortcuts.sha256Hex(file);
+        synchronized (mRomHashLock) {
+            mCachedRomHashKey = key;
+            mCachedRomSha256 = sha;
+        }
+        return sha;
+    }
+
+    @Override
+    public String currentRomBuild() {
+        String path = currentRomPath();
+        if (path == null || path.isEmpty()) {
+            return "";
+        }
+        File file = new File(path);
+        return file.isFile() ? RomLibrary.buildId(file) : "";
+    }
+
+    @Override
+    public String themeId() {
+        return mThemeId;
+    }
+
+    @Override
+    public void setThemeId(String id) {
+        if (id == null || id.trim().isEmpty()) {
+            return;
+        }
+        mThemeId = id.trim();
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(PREF_THEME, mThemeId).apply();
     }
 
     @Override
@@ -1516,6 +1602,7 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
             case "r2_capture": return mR2CaptureMode;
             case "rec_hud": return mRecordInputHud;
             case "replay": return mReplayBufferEnabled;
+            case "touch_menu": return mTouchMenu;
             default: return false;
         }
     }
@@ -1537,6 +1624,7 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
             case "r2_capture": setR2CaptureMode(on); break;
             case "rec_hud": setRecordInputHud(on); break;
             case "replay": setReplayBufferEnabled(on); break;
+            case "touch_menu": setTouchMenu(on); break;
             default: break;
         }
     }
@@ -2135,6 +2223,12 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
         if (mNativeReady && !mDestroyed && !mBgExecutor.isShutdown()) {
             mBgExecutor.execute(this::syncReplayBuffer);
         }
+    }
+
+    private void setTouchMenu(boolean enabled) {
+        mTouchMenu = enabled;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(PREF_TOUCH_MENU, enabled).apply();
+        mHandler.post(this::applyTouchMenuState);
     }
 
     private void syncReplayBuffer() {

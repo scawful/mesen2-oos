@@ -65,20 +65,125 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
-/** Subtle low-glare dark-console palette. */
-private object Pal {
-    val BG = Color(0xFF0D1117)
-    val SCRIM = Color(0xEB0D1117)
-    val PANEL = Color(0xFF151B23)
-    val PANEL2 = Color(0xFF1E2633)
-    val LINE = Color(0xFF2C3645)
-    val ACCENT = Color(0xFF63B3A0)
-    val ICE = Color(0xFFA7C0D6)
-    val STONE = Color(0xFFB8AD96)
-    val RED = Color(0xFFC96060)
-    val TEXT = Color(0xFFE6ECF2)
-    val DIM = Color(0xFF8A97A8)
-    val INK = Color(0xFF0D1117)
+/** Reactive OLED color palette tokens used across the unified console UI. */
+data class OraclePalette(
+    val BG: Color,
+    val SCRIM: Color,
+    val PANEL: Color,
+    val PANEL2: Color,
+    val WELL: Color,
+    val LINE: Color,
+    val ACCENT: Color,
+    val GLOW: Color,
+    val ICE: Color,
+    val STONE: Color,
+    val WARN: Color,
+    val RED: Color,
+    val TEXT: Color,
+    val DIM: Color,
+    val INK: Color,
+)
+
+/** Four selectable OLED-tuned color schemes persisted in preferences. */
+enum class OracleTheme(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val palette: OraclePalette,
+) {
+    TWILIGHT(
+        id = "twilight",
+        label = "Oracle Twilight",
+        shortLabel = "Twilight",
+        palette = OraclePalette(
+            BG = Color(0xFF090D16),
+            SCRIM = Color(0xEE090D16),
+            PANEL = Color(0xFF121A27),
+            PANEL2 = Color(0xFF1B2638),
+            WELL = Color(0xFF060910),
+            LINE = Color(0xFF28364C),
+            ACCENT = Color(0xFF34D399),
+            GLOW = Color(0xFF6EE7B7),
+            ICE = Color(0xFF7DD3FC),
+            STONE = Color(0xFFF5C451),
+            WARN = Color(0xFFF59E0B),
+            RED = Color(0xFFF87171),
+            TEXT = Color(0xFFF1F5F9),
+            DIM = Color(0xFF94A3B8),
+            INK = Color(0xFF071018),
+        ),
+    ),
+    CROWN(
+        id = "crown",
+        label = "Shattered Crown",
+        shortLabel = "Crown",
+        palette = OraclePalette(
+            BG = Color(0xFF0A0D18),
+            SCRIM = Color(0xEE0A0D18),
+            PANEL = Color(0xFF13182B),
+            PANEL2 = Color(0xFF1D2440),
+            WELL = Color(0xFF060812),
+            LINE = Color(0xFF2F3A5E),
+            ACCENT = Color(0xFF38BDF8),
+            GLOW = Color(0xFF7DD3FC),
+            ICE = Color(0xFFE2E8F0),
+            STONE = Color(0xFFC084FC),
+            WARN = Color(0xFFF59E0B),
+            RED = Color(0xFFFB7185),
+            TEXT = Color(0xFFF8FAFC),
+            DIM = Color(0xFF94A3B8),
+            INK = Color(0xFF080B14),
+        ),
+    ),
+    KALYXO(
+        id = "kalyxo",
+        label = "Kalyxo Gold",
+        shortLabel = "Kalyxo",
+        palette = OraclePalette(
+            BG = Color(0xFF100E0A),
+            SCRIM = Color(0xEE100E0A),
+            PANEL = Color(0xFF1A1610),
+            PANEL2 = Color(0xFF262017),
+            WELL = Color(0xFF0A0806),
+            LINE = Color(0xFF3D3324),
+            ACCENT = Color(0xFFEAB308),
+            GLOW = Color(0xFFFDE047),
+            ICE = Color(0xFF34D399),
+            STONE = Color(0xFFFCD34D),
+            WARN = Color(0xFFFB923C),
+            RED = Color(0xFFEF4444),
+            TEXT = Color(0xFFFAF6EE),
+            DIM = Color(0xFFA89F8D),
+            INK = Color(0xFF100D08),
+        ),
+    ),
+    ABYSS(
+        id = "abyss",
+        label = "Abyss GBC",
+        shortLabel = "Abyss",
+        palette = OraclePalette(
+            BG = Color(0xFF050709),
+            SCRIM = Color(0xF2050709),
+            PANEL = Color(0xFF0D1217),
+            PANEL2 = Color(0xFF161F27),
+            WELL = Color(0xFF020405),
+            LINE = Color(0xFF243340),
+            ACCENT = Color(0xFF2DD4BF),
+            GLOW = Color(0xFF5EEAD4),
+            ICE = Color(0xFF67E8F9),
+            STONE = Color(0xFFF59E0B),
+            WARN = Color(0xFFFBBF24),
+            RED = Color(0xFFFB7185),
+            TEXT = Color(0xFFECFEFF),
+            DIM = Color(0xFF7FA0AA),
+            INK = Color(0xFF04080A),
+        ),
+    );
+
+    companion object {
+        fun fromId(id: String?): OracleTheme =
+            values().firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: TWILIGHT
+    }
 }
 
 /** One channel card on the Library shelf / ROM strip, with its channel states read from disk. */
@@ -105,19 +210,20 @@ class Confirm(val title: String, val body: String, val yes: String, val action: 
 enum class Screen { CLOSED, LIBRARY, MENU }
 
 enum class RailItem(val label: String) {
-    RESUME("Resume"),
-    PLAY("Play & Warps"),
+    RESUME("Play"),
+    PLAY("Warps & Jump-Ins"),
     STATES("States"),
     CHEATS("Cheats & Gear"),
     CAPTURE("Capture"),
-    SETTINGS("ROMs & Settings"),
+    SETTINGS("Settings"),
 }
 
 enum class WarpCategory(val label: String) {
+    STATES("b102 States"),
     FEATURED("Featured"),
-    OVERWORLD("Overworld"),
     DUNGEONS("Dungeons"),
     BOSSES("Bosses"),
+    OVERWORLD("Overworld"),
     ROOMS("Rooms"),
 }
 
@@ -149,6 +255,10 @@ class OracleUi internal constructor(
         fun playtestRoots(): Array<File>
         fun launchPlaytestShortcut(card: PlaytestShortcuts.Card): PlaytestShortcuts.LaunchResult
         fun currentRomPath(): String?
+        fun currentRomSha256(): String = ""
+        fun currentRomBuild(): String = ""
+        fun themeId(): String = OracleTheme.TWILIGHT.id
+        fun setThemeId(id: String) {}
         fun batterySaveLabel(rom: File): String
         fun romSourceLabel(rom: File): String
         fun statesDir(): File
@@ -227,29 +337,33 @@ class OracleUi internal constructor(
     private var libNavTick = 0L
 
     var screen by mutableStateOf(Screen.CLOSED); private set
+    private var activeTheme by mutableStateOf(OracleTheme.fromId(host.themeId()))
+    private val Pal: OraclePalette get() = activeTheme.palette
     private var status by mutableStateOf("")
     private var busy by mutableStateOf(false)
     private var confirm by mutableStateOf<Confirm?>(null)
     private var confirmYes by mutableStateOf(false)
 
-    // Library / Oracle Hub
+    // Unified Play / ROM Library state
     private var cards by mutableStateOf(listOf<RomCard>())
     private var loadingLibrary by mutableStateOf(false)
     private var currentRomCanonical by mutableStateOf<String?>(null)
+    private var currentRomSha256 by mutableStateOf("")
+    private var currentRomBuild by mutableStateOf("")
     private var hasCurrentRom by mutableStateOf(false)
-    private var hubTab by mutableIntStateOf(0)
+    private var playSection by mutableIntStateOf(0) // 0=hero actions, 1=ROM switcher strip
+    private var playActionCol by mutableIntStateOf(0)
     private var libIndex by mutableIntStateOf(0)
-    private var libRow by mutableIntStateOf(0)
-    private var libAction by mutableIntStateOf(0)
-    private var hubSaveIndex by mutableIntStateOf(0)
 
-    // Quick Menu Rail
+    // Unified Console Rail
     private var rail by mutableIntStateOf(0)
     private var inPanel by mutableStateOf(false)
 
-    // Play & Warps (shared across Menu & Library)
+    // Warps & Jump-Ins
     private var shortcuts by mutableStateOf(listOf<PlaytestShortcuts.Card>())
     private var loadingShortcuts by mutableStateOf(false)
+    private var validOnlyShortcuts by mutableStateOf(false)
+    private var validOnlyUserOverridden by mutableStateOf(false)
     private var warpCategory by mutableStateOf(WarpCategory.FEATURED)
     private var warpIndex by mutableIntStateOf(0)
     private var warpCols by mutableIntStateOf(3)
@@ -286,14 +400,13 @@ class OracleUi internal constructor(
     private var captureGridIndex by mutableIntStateOf(0)
     private var captureCols by mutableIntStateOf(3)
 
-    // ROMs & Settings
+    // Settings
     private var menuTitle by mutableStateOf("Oracle of Secrets")
     private var socketMeta by mutableStateOf("")
     private var fastOn by mutableStateOf(false)
     private var settingsTick by mutableIntStateOf(0)
-    private var settingsSection by mutableIntStateOf(0) // 0=quick actions, 1=ROM strip, 2=toggles grid
-    private var settingsActionCol by mutableIntStateOf(0)
-    private var settingsRomIdx by mutableIntStateOf(0)
+    private var settingsSection by mutableIntStateOf(0) // 0=color scheme swatches, 1=controls & toggles grid
+    private var settingsThemeCol by mutableIntStateOf(0)
     private var settingsGridIdx by mutableIntStateOf(0)
 
     private sealed class WarpAction {
@@ -318,11 +431,6 @@ class OracleUi internal constructor(
         val action: WarpAction,
     )
 
-    private sealed class HubSaveRow {
-        class State(val card: RomCard, val entry: SaveStateSlots.Entry) : HubSaveRow()
-        class Battery(val card: RomCard) : HubSaveRow()
-    }
-
     private class CheatCell(
         val label: String,
         val tag: String = "",
@@ -338,14 +446,15 @@ class OracleUi internal constructor(
     }
 
     private val settingsCells: List<SettingCell> = listOf(
+        SettingCell.Toggle("touch_menu", "Touch Menu"),
         SettingCell.StickyFf,
         SettingCell.Speed,
         SettingCell.Toggle("r2_capture", "ZR Mode"),
-        SettingCell.Toggle("hotkeys", "L3/R3 Keys"),
-        SettingCell.Toggle("hud", "Status Bar"),
-        SettingCell.Toggle("fit", "Fill Screen"),
         SettingCell.Toggle("play", "Smooth Play"),
+        SettingCell.Toggle("fit", "Fill Screen"),
         SettingCell.Toggle("gpu", "GPU Blit"),
+        SettingCell.Toggle("hud", "Keep HUD"),
+        SettingCell.Toggle("hotkeys", "L3/R3 Keys"),
     )
 
     private val cheatTabs = listOf(TAB_LIVE) + Inventory.tabs()
@@ -361,10 +470,11 @@ class OracleUi internal constructor(
     internal val currentMenuTitle: String get() = menuTitle
     internal val currentSocketMeta: String get() = socketMeta
     internal val currentActiveSaveSlot: Int get() = activeSaveSlot
+    internal val currentTheme: OracleTheme get() = activeTheme
+    internal val currentRailItem: RailItem get() = railItem
+    internal val isInPanel: Boolean get() = inPanel
+    internal val isValidOnlyShortcuts: Boolean get() = validOnlyShortcuts
     internal val cardChannels: List<String> get() = cards.map { it.entry.channel }
-    internal val currentHubTab: Int get() = hubTab
-    internal val hubSaveCount: Int get() = hubSaveRows().size
-    internal val hubWarpCount: Int get() = filteredWarpCards().size
     internal val currentShortcuts: List<PlaytestShortcuts.Card> get() = shortcuts
     internal val currentWarpCategory: WarpCategory get() = warpCategory
     internal val currentWarpIndex: Int get() = warpIndex
@@ -396,38 +506,28 @@ class OracleUi internal constructor(
     // ---- open / close ------------------------------------------------------
 
     fun openLibrary() {
-        val wasClosed = screen == Screen.CLOSED
-        if (cards.isNotEmpty() && currentRomCanonical != null) {
-            val at = cards.indexOfFirst { it.canonicalPath == currentRomCanonical }
-            libIndex = if (at >= 0) at else libIndex.coerceIn(0, cards.size - 1)
-        } else if (cards.isEmpty()) {
-            libIndex = 0
-        }
-        hubTab = 0
-        libRow = 0
-        libAction = 0
-        hubSaveIndex = 0
-        warpCategory = WarpCategory.FEATURED
-        warpIndex = 0
-        status = ""
-        confirm = null
-        screen = Screen.LIBRARY
-        if (wasClosed) host.uiOpened()
-        reloadCards(selectCurrent = true)
-        refreshShortcuts()
+        openUnified(focusPlayPanel = true)
     }
 
     fun openMenu() {
+        openUnified(focusPlayPanel = false)
+    }
+
+    private fun openUnified(focusPlayPanel: Boolean) {
         val wasClosed = screen == Screen.CLOSED
-        rail = 0
-        inPanel = false
+        activeTheme = OracleTheme.fromId(host.themeId())
+        rail = RailItem.RESUME.ordinal
+        inPanel = focusPlayPanel
+        playSection = 0
+        playActionCol = 0
         status = ""
         confirm = null
         fastOn = host.isStickyFastForward()
+        settingsThemeCol = activeTheme.ordinal
         screen = Screen.MENU
         if (wasClosed) host.uiOpened()
         refreshMenuMeta()
-        reloadCards(selectCurrent = false)
+        reloadCards(selectCurrent = true)
         refreshShortcuts()
         refreshStates()
         refreshCaptures()
@@ -490,8 +590,7 @@ class OracleUi internal constructor(
             return
         }
         when (screen) {
-            Screen.LIBRARY -> libraryKey(key)
-            Screen.MENU -> menuKey(key)
+            Screen.LIBRARY, Screen.MENU -> menuKey(key)
             Screen.CLOSED -> {}
         }
     }
@@ -561,59 +660,16 @@ class OracleUi internal constructor(
         loadingLibrary = false
         if (snapshot.cards.isEmpty()) {
             libIndex = 0
-            settingsRomIdx = 0
         } else if (selectCurrent) {
             val at = snapshot.cards.indexOfFirst { it.canonicalPath == snapshot.currentCanonical }
             libIndex = if (at >= 0) at else libIndex.coerceIn(0, snapshot.cards.size - 1)
-            settingsRomIdx = libIndex
         } else {
             libIndex = libIndex.coerceIn(0, snapshot.cards.size - 1)
-            settingsRomIdx = settingsRomIdx.coerceIn(0, snapshot.cards.size - 1)
         }
     }
 
     private fun isCurrent(card: RomCard): Boolean =
         host.nativeReady() && currentRomCanonical != null && card.canonicalPath == currentRomCanonical
-
-    private fun libActions(card: RomCard): List<LibAction> {
-        val out = ArrayList<LibAction>()
-        val current = isCurrent(card)
-        if (current) out.add(LibAction("Continue") { close() })
-        val newest = card.newest
-        if (newest != null) out.add(LibAction("Resume State") { resumeState(card, newest) })
-        if (current) {
-            out.add(LibAction("Restart") {
-                ask("Restart ${card.entry.channel}?", "Resets to last in-game save.", "Restart") {
-                    boot(card)
-                }
-            })
-        } else {
-            out.add(LibAction("Play ROM") { boot(card) })
-        }
-        if (card.entry.previous != null) {
-            val prevLabel = if (card.entry.previousBuild.isNotEmpty()) {
-                "Rollback ${card.entry.previousBuild}"
-            } else {
-                "Rollback"
-            }
-            out.add(LibAction(prevLabel) { rollbackChannel(card) })
-        }
-        if (card.entry.olderCopies.isNotEmpty()) {
-            out.add(LibAction("Prune ${card.entry.olderCopies.size}") { pruneOlderCopies(card) })
-        }
-        if (!isCurrent(card)) {
-            out.add(LibAction("Remove") {
-                ask(
-                    "Remove ${card.entry.channel}?",
-                    "Deletes ${card.file.name} and rollback/sidecar files. Battery save (.srm) is kept.",
-                    "Remove"
-                ) {
-                    removeChannel(card)
-                }
-            })
-        }
-        return out
-    }
 
     private fun boot(card: RomCard) {
         if (!host.nativeReady()) {
@@ -692,7 +748,6 @@ class OracleUi internal constructor(
             if (problem != null) {
                 status = problem
             } else {
-                libAction = 0
                 status = "Rolled back to $toBuild"
             }
         }
@@ -715,7 +770,6 @@ class OracleUi internal constructor(
             if (problem != null) {
                 status = problem
             } else {
-                libAction = 0
                 status = summary
             }
         }
@@ -755,24 +809,8 @@ class OracleUi internal constructor(
             if (problem != null) {
                 status = problem
             } else {
-                libAction = 0
                 status = "Removed ${card.entry.channel} (save kept)"
             }
-        }
-    }
-
-    private fun hubSaveRows(): List<HubSaveRow> {
-        val states = cards.flatMap { card ->
-            card.states.filter { it.occupied }.map { HubSaveRow.State(card, it) }
-        }.sortedByDescending { it.entry.modified }
-        val battery = cards.map { HubSaveRow.Battery(it) }
-        return states + battery
-    }
-
-    private fun activateHubSave(row: HubSaveRow) {
-        when (row) {
-            is HubSaveRow.State -> resumeState(row.card, row.entry)
-            is HubSaveRow.Battery -> boot(row.card)
         }
     }
 
@@ -805,48 +843,130 @@ class OracleUi internal constructor(
         }
     }
 
-    private fun libraryKey(key: Key) {
-        if (key == Key.L || key == Key.R) {
-            val n = HUB_TABS.size
-            hubTab = if (key == Key.L) (hubTab - 1 + n) % n else (hubTab + 1) % n
-            status = ""
+    private fun selectTheme(theme: OracleTheme) {
+        activeTheme = theme
+        settingsThemeCol = theme.ordinal
+        host.setThemeId(theme.id)
+        settingsTick++
+        status = "Theme: ${theme.label}"
+    }
+
+    private fun cycleTheme(delta: Int = 1) {
+        val themes = OracleTheme.values()
+        val next = (activeTheme.ordinal + delta + themes.size) % themes.size
+        selectTheme(themes[next])
+    }
+
+    private fun shortcutMatch(card: PlaytestShortcuts.Card): PlaytestShortcuts.MatchStatus =
+        card.matchStatus(currentRomSha256, currentRomBuild)
+
+    private fun validShortcutCount(): Int =
+        shortcuts.count { shortcutMatch(it) == PlaytestShortcuts.MatchStatus.MATCH }
+
+    private fun syncValidOnlyDefault() {
+        if (!validOnlyUserOverridden) {
+            validOnlyShortcuts = validShortcutCount() > 0
+        }
+    }
+
+    private fun toggleValidOnlyShortcuts() {
+        validOnlyUserOverridden = true
+        validOnlyShortcuts = !validOnlyShortcuts
+        warpIndex = 0
+        status = if (validOnlyShortcuts) {
+            "Showing ROM-valid states only (${validShortcutCount()})"
+        } else {
+            "Showing all playtest states (${shortcuts.size})"
+        }
+    }
+
+    private fun warpCategoryLabel(cat: WarpCategory): String = when (cat) {
+        WarpCategory.STATES -> {
+            val b = PlaytestShortcuts.normalizeBuild(currentRomBuild)
+            if (b.isNotEmpty()) "$b States" else "Playtest States"
+        }
+        else -> cat.label
+    }
+
+    private fun playHeroActions(): List<LibAction> {
+        val activeCard = cards.firstOrNull { isCurrent(it) } ?: cards.getOrNull(libIndex) ?: cards.firstOrNull()
+        val out = ArrayList<LibAction>()
+        if (hasCurrentRom && host.nativeReady()) {
+            out.add(LibAction("Resume") { close() })
+            out.add(LibAction("Reload ROM") { reloadCurrentRom() })
+            out.add(LibAction("Reset") { triggerResetConsole() })
+        } else if (activeCard != null) {
+            out.add(LibAction("Play ${activeCard.entry.channel}") { boot(activeCard) })
+            activeCard.newest?.let { newest ->
+                out.add(LibAction("Resume State") { resumeState(activeCard, newest) })
+            }
+        }
+        out.add(LibAction("Pin Home") {
+            host.requestHomeShortcut()
+            status = "Home shortcut requested"
+        })
+        return out
+    }
+
+    private fun quickSaveActiveSlot() {
+        if (!host.nativeReady()) {
+            status = "Emulator starting…"
             return
         }
-        when (hubTab) {
-            HUB_TAB_WARPS -> {
-                playWarpKey(key, exitPanelOnEdge = false)
-                return
-            }
-            HUB_TAB_SAVES -> {
-                val rows = hubSaveRows()
+        val targetSlot = if (activeSaveSlot in 1..SaveStateSlots.SLOT_COUNT) activeSaveSlot else 1
+        val entry = states.firstOrNull { it.slot == targetSlot }
+            ?: SaveStateSlots.inspect(targetSlot, currentStatePath(targetSlot))
+        saveSlot(entry, skipConfirm = true)
+    }
+
+    private fun playKey(key: Key) {
+        val actions = playHeroActions()
+        val romCount = cards.size
+        when (playSection) {
+            0 -> { // Hero action buttons
+                val n = actions.size.coerceAtLeast(1)
+                val col = playActionCol.coerceIn(0, n - 1)
                 when (key) {
-                    Key.UP -> hubSaveIndex = (hubSaveIndex - 1).coerceAtLeast(0)
-                    Key.DOWN -> hubSaveIndex = (hubSaveIndex + 1).coerceAtMost((rows.size - 1).coerceAtLeast(0))
-                    Key.A, Key.START -> rows.getOrNull(hubSaveIndex)?.let { activateHubSave(it) }
-                    Key.Y -> reloadCards(selectCurrent = false)
-                    Key.B -> if (host.nativeReady() && hasCurrentRom) close()
+                    Key.LEFT -> if (col == 0) inPanel = false else playActionCol = col - 1
+                    Key.RIGHT -> if (col + 1 < actions.size) playActionCol = col + 1
+                    Key.DOWN -> if (romCount > 0) {
+                        playSection = 1
+                        libIndex = libIndex.coerceIn(0, romCount - 1)
+                    }
+                    Key.A -> actions.getOrNull(col)?.run?.invoke()
+                    Key.Y -> quickSaveActiveSlot()
                     else -> {}
                 }
-                return
             }
-        }
-        val card = cards.getOrNull(libIndex)
-        val actions = card?.let { libActions(it) } ?: emptyList()
-        when (key) {
-            Key.LEFT -> if (libRow == 0) { libNavTick++; libIndex = (libIndex - 1).coerceAtLeast(0) } else libAction = (libAction - 1).coerceAtLeast(0)
-            Key.RIGHT -> if (libRow == 0) { libNavTick++; libIndex = (libIndex + 1).coerceAtMost((cards.size - 1).coerceAtLeast(0)) }
-                else libAction = (libAction + 1).coerceAtMost((actions.size - 1).coerceAtLeast(0))
-            Key.DOWN -> if (actions.isNotEmpty()) { libNavTick++; libRow = 1; libAction = libAction.coerceIn(0, actions.size - 1) }
-            Key.UP -> libRow = 0
-            Key.A -> actions.getOrNull(if (libRow == 0) 0 else libAction)?.run?.invoke()
-            Key.START -> actions.firstOrNull()?.run?.invoke()
-            Key.B -> if (libRow == 1) libRow = 0
-                else if (host.nativeReady() && hasCurrentRom) close()
-            else -> {}
-        }
-        if (key == Key.LEFT || key == Key.RIGHT) {
-            if (libRow == 0) libAction = 0
-            status = ""
+            else -> { // Horizontal ROM switcher strip
+                if (romCount == 0) {
+                    playSection = 0
+                    return
+                }
+                val idx = libIndex.coerceIn(0, romCount - 1)
+                when (key) {
+                    Key.UP -> playSection = 0
+                    Key.LEFT -> if (idx == 0) inPanel = false else { libNavTick++; libIndex = idx - 1 }
+                    Key.RIGHT -> if (idx + 1 < romCount) { libNavTick++; libIndex = idx + 1 }
+                    Key.A -> cards.getOrNull(idx)?.let { card ->
+                        if (isCurrent(card)) close() else boot(card)
+                    }
+                    Key.Y -> cards.getOrNull(idx)?.let { card ->
+                        if (!isCurrent(card)) {
+                            ask(
+                                "Remove ${card.entry.channel}?",
+                                "Deletes ${card.file.name} and rollback/sidecar files. Battery save (.srm) is kept.",
+                                "Remove",
+                            ) { removeChannel(card) }
+                        } else if (card.entry.previous != null) {
+                            rollbackChannel(card)
+                        } else {
+                            quickSaveActiveSlot()
+                        }
+                    }
+                    else -> {}
+                }
+            }
         }
     }
 
@@ -987,10 +1107,26 @@ class OracleUi internal constructor(
 
     private fun filteredWarpCards(category: WarpCategory = warpCategory): List<WarpCardItem> {
         val all = buildAllWarpCards()
+        fun keepShortcut(item: WarpCardItem): Boolean {
+            val act = item.action as? WarpAction.Shortcut ?: return true
+            if (!validOnlyShortcuts) return true
+            return shortcutMatch(act.card) == PlaytestShortcuts.MatchStatus.MATCH
+        }
         val list = when (category) {
+            WarpCategory.STATES -> {
+                all.filter { it.action is WarpAction.Shortcut && keepShortcut(it) }
+                    .sortedBy { item ->
+                        val card = (item.action as WarpAction.Shortcut).card
+                        when (shortcutMatch(card)) {
+                            PlaytestShortcuts.MatchStatus.MATCH -> 0
+                            PlaytestShortcuts.MatchStatus.UNKNOWN -> 1
+                            PlaytestShortcuts.MatchStatus.STALE -> 2
+                        }
+                    }
+            }
             WarpCategory.FEATURED -> {
-                val feat = all.filter { it.featured }
-                if (feat.isNotEmpty()) feat else all
+                val feat = all.filter { it.featured && keepShortcut(it) }
+                if (feat.isNotEmpty()) feat else all.filter { keepShortcut(it) }
             }
             WarpCategory.ROOMS -> {
                 val fall = WarpCardItem(
@@ -1004,9 +1140,9 @@ class OracleUi internal constructor(
                     featured = false,
                     action = WarpAction.FallRoom,
                 )
-                listOf(fall) + all.filter { it.category == WarpCategory.ROOMS }
+                listOf(fall) + all.filter { it.category == WarpCategory.ROOMS && keepShortcut(it) }
             }
-            else -> all.filter { it.category == category }
+            else -> all.filter { it.category == category && keepShortcut(it) }
         }
         return list
     }
@@ -1135,18 +1271,21 @@ class OracleUi internal constructor(
     }
 
     private fun playWarpKey(key: Key, exitPanelOnEdge: Boolean) {
-        if (key == Key.L || key == Key.R) {
+        if (key == Key.X) {
             val cats = WarpCategory.values()
-            val next = if (key == Key.L) (warpCategory.ordinal - 1 + cats.size) % cats.size
-                else (warpCategory.ordinal + 1) % cats.size
+            val next = (warpCategory.ordinal + 1) % cats.size
             warpCategory = cats[next]
             warpIndex = 0
             status = ""
             return
         }
         if (key == Key.Y) {
-            status = "Rescanning Playtest…"
-            refreshShortcuts(announce = true)
+            if (shortcuts.isNotEmpty()) {
+                toggleValidOnlyShortcuts()
+            } else {
+                status = "Rescanning Playtest…"
+                refreshShortcuts(announce = true)
+            }
             return
         }
         val items = filteredWarpCards()
@@ -1221,15 +1360,22 @@ class OracleUi internal constructor(
             val path = host.currentRomPath()
             val title = computeTitle(path)
             val canon = canonical(path)
+            val sha = host.currentRomSha256()
+            val build = host.currentRomBuild().ifEmpty {
+                if (!path.isNullOrEmpty()) RomLibrary.buildId(File(path)) else ""
+            }
             val summary = host.socketSummary()
             val slot = if (host.nativeReady()) host.activeSaveSlot() else 1
             postMain(Runnable {
                 if (gen != metaGen.get()) return@Runnable
                 menuTitle = title
                 currentRomCanonical = canon
+                currentRomSha256 = sha
+                currentRomBuild = build
                 hasCurrentRom = path != null
                 socketMeta = summary
                 activeSaveSlot = slot
+                syncValidOnlyDefault()
             })
         }
     }
@@ -1348,13 +1494,15 @@ class OracleUi internal constructor(
                 if (gen != shortcutsGen.get()) return@Runnable
                 shortcuts = loaded
                 loadingShortcuts = false
+                syncValidOnlyDefault()
                 val n = filteredWarpCards().size
                 warpIndex = if (n == 0) 0 else warpIndex.coerceIn(0, n - 1)
                 if (announce) {
-                    status = if (loaded.isEmpty()) {
-                        "No Playtest cards"
-                    } else {
-                        "${loaded.size} Playtest ${if (loaded.size == 1) "card" else "cards"}"
+                    val validN = validShortcutCount()
+                    status = when {
+                        loaded.isEmpty() -> "No Playtest cards"
+                        validN > 0 -> "$validN ROM-valid / ${loaded.size} Playtest cards"
+                        else -> "${loaded.size} Playtest ${if (loaded.size == 1) "card" else "cards"}"
                     }
                 }
             })
@@ -1416,11 +1564,15 @@ class OracleUi internal constructor(
 
     private val railItem: RailItem get() = RailItem.values()[rail]
 
-    private fun hasPanel(item: RailItem) = item != RailItem.RESUME
+    private fun hasPanel(item: RailItem) = true
 
-    private fun enterPanel() {
-        val item = railItem
+    private fun prepareRailSection(item: RailItem) {
         when (item) {
+            RailItem.RESUME -> {
+                playSection = 0
+                playActionCol = 0
+                reloadCards(selectCurrent = false)
+            }
             RailItem.PLAY -> {
                 refreshShortcuts()
                 val n = filteredWarpCards().size
@@ -1445,50 +1597,53 @@ class OracleUi internal constructor(
             }
             RailItem.SETTINGS -> {
                 settingsSection = 0
-                settingsActionCol = 0
+                settingsThemeCol = activeTheme.ordinal
                 settingsGridIdx = 0
                 fastOn = host.isStickyFastForward()
                 refreshMenuMeta()
-                reloadCards(selectCurrent = false)
             }
-            RailItem.RESUME -> {}
         }
+    }
+
+    private fun enterPanel() {
+        prepareRailSection(railItem)
         inPanel = true
         status = ""
     }
 
+    private fun switchRailBy(delta: Int) {
+        val count = RailItem.values().size
+        rail = (rail + delta + count) % count
+        status = ""
+        prepareRailSection(railItem)
+    }
+
     private fun activateRail() {
         when (railItem) {
-            RailItem.RESUME -> close()
+            RailItem.RESUME -> if (hasCurrentRom && host.nativeReady()) close() else enterPanel()
             else -> enterPanel()
         }
     }
 
     private fun menuKey(key: Key) {
         if (key == Key.START) {
-            close()
+            if (hasCurrentRom && host.nativeReady()) close()
+            return
+        }
+        // L1/R1 switches top-level rail sections cleanly from anywhere.
+        if (key == Key.L || key == Key.R) {
+            switchRailBy(if (key == Key.L) -1 else 1)
             return
         }
         if (!inPanel) {
-            val count = RailItem.values().size
             when (key) {
-                Key.UP -> rail = (rail - 1 + count) % count
-                Key.DOWN -> rail = (rail + 1) % count
+                Key.UP -> switchRailBy(-1)
+                Key.DOWN -> switchRailBy(1)
                 Key.A -> activateRail()
                 Key.RIGHT -> if (hasPanel(railItem)) enterPanel()
-                Key.B -> close()
+                Key.Y -> quickSaveActiveSlot()
+                Key.B -> if (hasCurrentRom && host.nativeReady()) close()
                 else -> {}
-            }
-            if (key == Key.UP || key == Key.DOWN) {
-                status = ""
-                when (railItem) {
-                    RailItem.PLAY -> refreshShortcuts()
-                    RailItem.STATES -> refreshStates()
-                    RailItem.CHEATS -> refreshItems()
-                    RailItem.CAPTURE -> refreshCaptures()
-                    RailItem.SETTINGS -> { refreshMenuMeta(); reloadCards(selectCurrent = false) }
-                    else -> {}
-                }
             }
             return
         }
@@ -1497,12 +1652,12 @@ class OracleUi internal constructor(
             return
         }
         when (railItem) {
+            RailItem.RESUME -> playKey(key)
             RailItem.PLAY -> playWarpKey(key, exitPanelOnEdge = true)
             RailItem.STATES -> slotKey(key)
             RailItem.CHEATS -> cheatsKey(key)
             RailItem.CAPTURE -> captureKey(key)
             RailItem.SETTINGS -> settingsKey(key)
-            RailItem.RESUME -> {}
         }
     }
 
@@ -1541,17 +1696,28 @@ class OracleUi internal constructor(
         val slots = currentPageSlots()
         val n = slots.size
         when (key) {
-            Key.L, Key.R -> setStatesMode(!statesSaveMode)
-            Key.X -> {
-                statesPage = (statesPage + 1) % statePageCount
-                slotIndex = 0
-            }
+            Key.X -> setStatesMode(!statesSaveMode)
             Key.LEFT -> if (slotIndex % 4 == 0) inPanel = false else slotIndex--
             Key.RIGHT -> if (slotIndex % 4 < 3 && slotIndex + 1 < n) slotIndex++
-            Key.UP -> if (slotIndex >= 4) slotIndex -= 4
+            Key.UP -> {
+                if (slotIndex >= 4) {
+                    slotIndex -= 4
+                } else if (statesPage > 0) {
+                    statesPage--
+                    val prev = currentPageSlots().size
+                    slotIndex = (slotIndex + 4).coerceAtMost((prev - 1).coerceAtLeast(0))
+                }
+            }
             Key.DOWN -> {
-                if (slotIndex + 4 < n) slotIndex += 4
-                else if (slotIndex / 4 < (n - 1) / 4) slotIndex = n - 1
+                if (slotIndex + 4 < n) {
+                    slotIndex += 4
+                } else if (slotIndex / 4 < (n - 1) / 4) {
+                    slotIndex = n - 1
+                } else if (statesPage + 1 < statePageCount) {
+                    statesPage++
+                    val next = currentPageSlots().size
+                    slotIndex = (slotIndex % 4).coerceAtMost((next - 1).coerceAtLeast(0))
+                }
             }
             Key.A -> slots.getOrNull(slotIndex)?.let {
                 if (statesSaveMode) saveSlot(it) else requestSlotRestore(it)
@@ -1561,7 +1727,7 @@ class OracleUi internal constructor(
         }
     }
 
-    private fun saveSlot(entry: SaveStateSlots.Entry) {
+    private fun saveSlot(entry: SaveStateSlots.Entry, skipConfirm: Boolean = false) {
         if (!host.nativeReady()) {
             status = "Emulator starting…"
             return
@@ -1607,7 +1773,7 @@ class OracleUi internal constructor(
                 status = problem ?: if (build.isNotEmpty()) "Saved slot $slot ($build)" else "Saved slot $slot"
             }
         }
-        if (entry.occupied) ask("Overwrite Slot $slot?", "Replaces ${caption(entry)}.", "Overwrite", doSave) else doSave()
+        if (entry.occupied && !skipConfirm) ask("Overwrite Slot $slot?", "Replaces ${caption(entry)}.", "Overwrite", doSave) else doSave()
     }
 
     private fun requestSlotRestore(entry: SaveStateSlots.Entry) {
@@ -1969,9 +2135,9 @@ class OracleUi internal constructor(
     }
 
     private fun cheatsKey(key: Key) {
-        if (key == Key.L || key == Key.R) {
+        if (key == Key.X) {
             val n = cheatTabs.size
-            cheatTabIndex = if (key == Key.L) (cheatTabIndex - 1 + n) % n else (cheatTabIndex + 1) % n
+            cheatTabIndex = (cheatTabIndex + 1) % n
             cheatRow = 0
             cheatCol = 0
             listIndex = 0
@@ -2327,10 +2493,10 @@ class OracleUi internal constructor(
                 val next = !host.setting(cell.key)
                 host.setSetting(cell.key, next)
                 settingsTick++
-                if (cell.key == "r2_capture") {
-                    status = if (next) "ZR Mode: Capture" else "ZR Mode: Fast Forward (${host.turboSpeedLabel()})"
-                } else {
-                    status = "${cell.label}: ${if (next) "ON" else "OFF"}"
+                status = when (cell.key) {
+                    "r2_capture" -> if (next) "ZR Mode: Capture" else "ZR Mode: Fast Forward (${host.turboSpeedLabel()})"
+                    "touch_menu" -> if (next) "Touch opens menu: ON" else "Touch opens menu: OFF (Controller only)"
+                    else -> "${cell.label}: ${if (next) "ON" else "OFF"}"
                 }
             }
         }
@@ -2352,46 +2518,22 @@ class OracleUi internal constructor(
     }
 
     private fun settingsKey(key: Key) {
-        val romCount = cards.size
+        if (key == Key.X) {
+            cycleTheme(1)
+            return
+        }
+        val themes = OracleTheme.values()
         when (settingsSection) {
-            0 -> { // Quick action row: Reload ROM(0), Reset(1), Pin Home(2), Oracle Hub(3)
+            0 -> { // 4 OLED Color Scheme Swatches
+                val col = settingsThemeCol.coerceIn(0, themes.size - 1)
                 when (key) {
-                    Key.LEFT -> if (settingsActionCol == 0) inPanel = false else settingsActionCol--
-                    Key.RIGHT -> if (settingsActionCol < 3) settingsActionCol++
+                    Key.LEFT -> if (col == 0) inPanel = false else settingsThemeCol = col - 1
+                    Key.RIGHT -> if (col + 1 < themes.size) settingsThemeCol = col + 1
                     Key.DOWN -> {
-                        if (romCount > 0) {
-                            settingsSection = 1
-                            settingsRomIdx = settingsRomIdx.coerceIn(0, romCount - 1)
-                        } else {
-                            settingsSection = 2
-                            settingsGridIdx = 0
-                        }
+                        settingsSection = 1
+                        settingsGridIdx = 0
                     }
-                    Key.A -> when (settingsActionCol) {
-                        0 -> reloadCurrentRom()
-                        1 -> triggerResetConsole()
-                        2 -> {
-                            host.requestHomeShortcut()
-                            status = "Home shortcut requested"
-                        }
-                        3 -> openLibrary()
-                    }
-                    else -> {}
-                }
-            }
-            1 -> { // Horizontal Test ROMs channel strip
-                if (romCount == 0) {
-                    settingsSection = 2
-                    return
-                }
-                when (key) {
-                    Key.UP -> settingsSection = 0
-                    Key.DOWN -> { settingsSection = 2; settingsGridIdx = 0 }
-                    Key.LEFT -> if (settingsRomIdx == 0) inPanel = false else settingsRomIdx--
-                    Key.RIGHT -> if (settingsRomIdx + 1 < romCount) settingsRomIdx++
-                    Key.A -> cards.getOrNull(settingsRomIdx)?.let { card ->
-                        if (isCurrent(card)) close() else boot(card)
-                    }
+                    Key.A -> selectTheme(themes[col])
                     else -> {}
                 }
             }
@@ -2402,27 +2544,18 @@ class OracleUi internal constructor(
                 when (key) {
                     Key.UP -> {
                         if (idx >= 2) settingsGridIdx = idx - 2
-                        else if (romCount > 0) settingsSection = 1
                         else settingsSection = 0
                     }
                     Key.DOWN -> if (idx + 2 < n) settingsGridIdx = idx + 2
                     Key.LEFT -> {
-                        if (cell is SettingCell.Speed && idx % 2 != 0) {
-                            host.cycleTurboSpeed(-1)
-                            settingsTick++
-                            status = "FF speed: ${host.turboSpeedLabel()}"
-                        } else if (idx % 2 == 0) {
+                        if (idx % 2 == 0) {
                             inPanel = false
                         } else {
                             settingsGridIdx = idx - 1
                         }
                     }
                     Key.RIGHT -> {
-                        if (cell is SettingCell.Speed) {
-                            host.cycleTurboSpeed(1)
-                            settingsTick++
-                            status = "FF speed: ${host.turboSpeedLabel()}"
-                        } else if (idx % 2 == 0 && idx + 1 < n) {
+                        if (idx % 2 == 0 && idx + 1 < n) {
                             settingsGridIdx = idx + 1
                         }
                     }
@@ -2458,257 +2591,36 @@ class OracleUi internal constructor(
     private fun Root() {
         when (screen) {
             Screen.CLOSED -> return
-            Screen.LIBRARY -> LibraryScreen()
-            Screen.MENU -> MenuScreen()
+            Screen.LIBRARY, Screen.MENU -> ConsoleMenuScreen()
         }
         confirm?.let { ConfirmSheet(it) }
     }
 
     @Composable
-    private fun LibraryScreen() {
-        val listState = rememberLazyListState()
-        val savesState = rememberLazyListState()
-        val saveRows = hubSaveRows()
-        LaunchedEffect(libIndex) { listState.animateScrollToItem((libIndex - 1).coerceAtLeast(0)) }
-        LaunchedEffect(hubSaveIndex, hubTab) {
-            if (hubTab == HUB_TAB_SAVES && saveRows.isNotEmpty()) {
-                savesState.animateScrollToItem((hubSaveIndex - 3).coerceAtLeast(0))
-            }
-        }
-        val card = cards.getOrNull(libIndex)
-        val actions = card?.let { libActions(it) } ?: emptyList()
-        val headerMeta = when (hubTab) {
-            HUB_TAB_WARPS -> "${filteredWarpCards().size} warps · ${clock(System.currentTimeMillis())}"
-            HUB_TAB_SAVES -> "${saveRows.size} saves · ${clock(System.currentTimeMillis())}"
-            else -> "${cards.size} ROMs · ${clock(System.currentTimeMillis())}"
-        }
-        Column(Modifier.fillMaxSize().background(Pal.BG).padding(horizontal = 16.dp)) {
-            Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Txt("ORACLE OF SECRETS", 10.sp, Pal.STONE, bold = true)
-                    Txt("Oracle Hub", 19.sp, Pal.TEXT, bold = true)
-                }
-                Txt(headerMeta, 11.5.sp, Pal.DIM, bold = true)
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HUB_TABS.forEachIndexed { idx, label ->
-                    FilterPill(label, idx == hubTab) {
-                        hubTab = idx
-                        status = ""
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            when (hubTab) {
-                HUB_TAB_WARPS -> PlayWarpsGrid(focused = true, modifier = Modifier.weight(1f))
-                HUB_TAB_SAVES -> HubSavesPanel(saveRows, savesState, Modifier.weight(1f))
-                else -> {
-                    if (cards.isEmpty()) {
-                        Box(
-                            Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(10.dp))
-                                .background(Pal.PANEL).border(1.dp, Pal.LINE, RoundedCornerShape(10.dp)),
-                            Alignment.Center,
-                        ) {
-                            Txt(
-                                if (loadingLibrary) "Scanning ROMs…" else "No Oracle ROMs found",
-                                13.sp,
-                                Pal.DIM,
-                            )
-                        }
-                    } else {
-                        LazyRow(
-                            state = listState,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.height(208.dp),
-                        ) {
-                            itemsIndexed(cards) { i, c ->
-                                RomCardView(c, i == libIndex, libRow == 0) {
-                                    if (busy) return@RomCardView
-                                    libIndex = i
-                                    libRow = 0
-                                    if (isCurrent(c)) close() else boot(c)
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Column(
-                            Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(10.dp))
-                                .background(Pal.PANEL).border(1.dp, Pal.LINE, RoundedCornerShape(10.dp))
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                        ) {
-                            if (card != null) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Txt(card.entry.channel, 16.sp, Pal.TEXT, bold = true)
-                                    if (card.entry.build.isNotEmpty()) {
-                                        Spacer(Modifier.width(8.dp))
-                                        Badge(card.entry.build, Pal.PANEL2, Pal.STONE)
-                                    }
-                                    if (card.entry.pinned) {
-                                        Spacer(Modifier.width(6.dp))
-                                        Badge("PINNED", Pal.PANEL2, Pal.ICE)
-                                    }
-                                    if (isCurrent(card)) {
-                                        Spacer(Modifier.width(6.dp))
-                                        Badge("RUNNING", Pal.ACCENT, Pal.INK)
-                                    }
-                                    Spacer(Modifier.weight(1f))
-                                    Txt(cardCompactMeta(card), 11.sp, Pal.DIM, bold = true)
-                                }
-                                Spacer(Modifier.weight(1f))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    actions.forEachIndexed { i, a ->
-                                        val on = (libRow == 1 && i == libAction) || (libRow == 0 && i == 0)
-                                        ActionButton(a.label, on, libRow == 1 && i == libAction, Modifier.weight(1f)) {
-                                            if (!busy) a.run()
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            HintBar(if (status.isNotEmpty()) status else null, hubHints())
-        }
-    }
-
-    @Composable
-    private fun HubSavesPanel(
-        rows: List<HubSaveRow>,
-        listState: androidx.compose.foundation.lazy.LazyListState,
-        modifier: Modifier,
-    ) {
-        if (rows.isEmpty()) {
-            Box(
-                modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                    .background(Pal.PANEL).border(1.dp, Pal.LINE, RoundedCornerShape(10.dp)),
-                Alignment.Center,
-            ) {
-                Txt(if (loadingLibrary) "Scanning saves…" else "No saves yet", 13.sp, Pal.DIM)
-            }
-            return
-        }
-        LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = modifier.fillMaxWidth()) {
-            itemsIndexed(rows) { idx, row ->
-                val selected = idx == hubSaveIndex
-                val touch = remember { MutableInteractionSource() }
-                when (row) {
-                    is HubSaveRow.State -> {
-                        val preview = rememberPreview(row.entry.file, row.entry.modified)
-                        val slotTag = if (row.entry.slot == SaveStateSlots.AUTO_SLOT) "Auto" else "Slot ${row.entry.slot}"
-                        val buildBit = if (row.card.entry.build.isNotEmpty()) " ${row.card.entry.build}" else ""
-                        val detail = listOfNotNull(whenText(row.entry.modified), row.entry.label.ifEmpty { null }).joinToString(" · ")
-                        Row(
-                            Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) Pal.PANEL2 else Pal.PANEL)
-                                .border(1.5.dp, if (selected) Pal.ACCENT else Pal.LINE, RoundedCornerShape(10.dp))
-                                .clickable(interactionSource = touch, indication = null) {
-                                    if (busy) return@clickable
-                                    hubSaveIndex = idx
-                                    activateHubSave(row)
-                                }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Thumb(preview, Modifier.width(66.dp).fillMaxHeight(), "STATE")
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Txt("${row.card.entry.channel}$buildBit · $slotTag", 13.sp, Pal.TEXT, bold = true)
-                                Txt(detail, 11.sp, Pal.DIM, bold = true)
-                            }
-                            Badge("STATE", Pal.PANEL2, Pal.ACCENT)
-                        }
-                    }
-                    is HubSaveRow.Battery -> {
-                        val buildBit = if (row.card.entry.build.isNotEmpty()) " ${row.card.entry.build}" else ""
-                        val saveText = row.card.saveLabel.ifEmpty { "Battery .srm" }
-                        Row(
-                            Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) Pal.PANEL2 else Pal.PANEL)
-                                .border(1.5.dp, if (selected) Pal.ACCENT else Pal.LINE, RoundedCornerShape(10.dp))
-                                .clickable(interactionSource = touch, indication = null) {
-                                    if (busy) return@clickable
-                                    hubSaveIndex = idx
-                                    activateHubSave(row)
-                                }
-                                .padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Badge("SRAM", Pal.PANEL2, Pal.STONE)
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Txt("${row.card.entry.channel}$buildBit", 13.sp, Pal.TEXT, bold = true)
-                                Txt(saveText, 11.sp, Pal.DIM, bold = true)
-                            }
-                            Txt("Boot Save", 11.sp, if (selected) Pal.ACCENT else Pal.DIM, bold = true)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun RomCardView(card: RomCard, selected: Boolean, rowFocused: Boolean, onClick: () -> Unit) {
-        val newest = card.newest
-        val liveThumb = rememberPreview(newest?.file, newest?.modified ?: 0L)
-        val fallbackAsset = rememberAssetPreview(romFallbackCandidates(card))
-        val preview = liveThumb ?: fallbackAsset
-        val borderColor = if (selected) (if (rowFocused) Pal.ACCENT else Pal.ICE) else Pal.LINE
-        val touch = remember { MutableInteractionSource() }
-        Column(
-            Modifier.width(206.dp).fillMaxHeight().clip(RoundedCornerShape(10.dp))
-                .background(if (selected) Pal.PANEL2 else Pal.PANEL)
-                .border(if (selected) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(10.dp))
-                .clickable(interactionSource = touch, indication = null, onClick = onClick)
-                .padding(6.dp),
-        ) {
-            Box(
-                Modifier.fillMaxWidth().height(152.dp).clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xFF0A0E14))
-                    .border(1.dp, Pal.LINE, RoundedCornerShape(6.dp)),
-                Alignment.Center,
-            ) {
-                if (preview != null) {
-                    Image(preview, card.entry.channel, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                } else {
-                    CategoryTile("ROM", card.entry.channel.take(6).uppercase(Locale.US), Pal.ICE)
-                }
-                if (isCurrent(card)) {
-                    Box(Modifier.align(Alignment.TopEnd).padding(5.dp)) {
-                        Badge("LIVE", Pal.ACCENT, Pal.INK)
-                    }
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { Txt(card.entry.channel, 14.sp, Pal.TEXT, bold = true) }
-                if (card.entry.build.isNotEmpty()) Txt(card.entry.build, 11.5.sp, Pal.STONE, bold = true)
-            }
-            Txt(cardSubtitle(card), 11.sp, Pal.DIM, bold = true)
-        }
-    }
-
-    @Composable
-    private fun MenuScreen() {
+    private fun ConsoleMenuScreen() {
         val item = railItem
         val railState = rememberLazyListState()
         LaunchedEffect(rail) { railState.animateScrollToItem((rail - 2).coerceAtLeast(0)) }
         val menuTouch = remember { MutableInteractionSource() }
+        val buildTag = PlaytestShortcuts.normalizeBuild(currentRomBuild)
         Column(
             Modifier.fillMaxSize().background(Pal.SCRIM)
                 .clickable(interactionSource = menuTouch, indication = null) {},
         ) {
             Row(Modifier.weight(1f)) {
                 Column(
-                    Modifier.width(194.dp).fillMaxHeight().background(Pal.PANEL)
-                        .border(1.dp, Pal.LINE)
+                    Modifier.width(198.dp).fillMaxHeight().background(Pal.PANEL)
+                        .border(1.dp, if (!inPanel) Pal.ACCENT.copy(alpha = 0.55f) else Pal.LINE)
                         .padding(horizontal = 10.dp),
                 ) {
                     Spacer(Modifier.height(10.dp))
-                    Txt("ORACLE OF SECRETS", 9.5.sp, Pal.STONE, bold = true)
-                    Txt(menuTitle, 15.5.sp, Pal.TEXT, bold = true)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Txt("ORACLE OF SECRETS", 9.5.sp, Pal.STONE, bold = true)
+                        if (buildTag.isNotEmpty()) {
+                            Badge(buildTag, Pal.PANEL2, Pal.ACCENT)
+                        }
+                    }
+                    Txt(menuTitle, 15.sp, Pal.TEXT, bold = true)
                     Spacer(Modifier.height(8.dp))
                     Box(Modifier.fillMaxWidth().height(1.dp).background(Pal.LINE))
                     Spacer(Modifier.height(8.dp))
@@ -2727,18 +2639,24 @@ class OracleUi internal constructor(
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    Txt("ZL Menu · ZR ${host.turboSpeedLabel()}", 10.sp, Pal.DIM, bold = true)
+                    Txt("L1/R1 Tabs · ZL Menu", 10.sp, Pal.DIM, bold = true)
                     Spacer(Modifier.height(8.dp))
                 }
                 Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { Txt(item.label, 17.sp, Pal.TEXT, bold = true) }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            Modifier.width(4.dp).height(18.dp).clip(RoundedCornerShape(2.dp))
+                                .background(if (inPanel) Pal.GLOW else Pal.LINE),
+                        )
+                        Box(Modifier.weight(1f)) {
+                            Txt(item.label, 17.sp, if (inPanel) Pal.TEXT else Pal.DIM, bold = true)
+                        }
                         Txt(panelMeta(item), 11.5.sp, Pal.DIM, bold = true)
                     }
                     Spacer(Modifier.height(8.dp))
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         when (item) {
-                            RailItem.RESUME -> ResumePreviewPanel()
+                            RailItem.RESUME -> PlayHeroPanel()
                             RailItem.PLAY -> PlayWarpsGrid(focused = inPanel, modifier = Modifier.fillMaxSize())
                             RailItem.STATES -> StatesPanel()
                             RailItem.CHEATS -> CheatsPanel()
@@ -2758,25 +2676,25 @@ class OracleUi internal constructor(
         val touch = remember { MutableInteractionSource() }
         @Suppress("UNUSED_VARIABLE") val tick = captureTick + cheatsTick + settingsTick
         Row(
-            Modifier.fillMaxWidth().height(36.dp).clip(RoundedCornerShape(8.dp))
+            Modifier.fillMaxWidth().height(38.dp).clip(RoundedCornerShape(9.dp))
                 .background(if (selected) Pal.PANEL2 else Color.Transparent)
                 .border(
-                    width = if (focused) 1.5.dp else if (selected) 1.dp else 0.dp,
+                    width = if (focused) 2.dp else if (selected) 1.dp else 0.dp,
                     color = when {
-                        focused -> Pal.ACCENT
-                        selected -> Pal.LINE
+                        focused -> Pal.GLOW
+                        selected -> Pal.ACCENT.copy(alpha = 0.45f)
                         else -> Color.Transparent
                     },
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(9.dp),
                 )
                 .clickable(interactionSource = touch, indication = null, onClick = onClick),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                Modifier.width(3.dp).height(18.dp).background(
+                Modifier.width(3.5.dp).height(20.dp).clip(RoundedCornerShape(2.dp)).background(
                     when {
-                        focused -> Pal.ACCENT
-                        selected -> Pal.ICE
+                        focused -> Pal.GLOW
+                        selected -> Pal.ACCENT
                         else -> Color.Transparent
                     }
                 ),
@@ -2786,10 +2704,17 @@ class OracleUi internal constructor(
                 Txt(item.label, 13.sp, if (selected) Pal.TEXT else Pal.DIM, bold = true)
             }
             when (item) {
+                RailItem.RESUME -> {
+                    if (cards.size > 1) {
+                        Badge("${cards.size}", Pal.PANEL, Pal.STONE)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                }
                 RailItem.PLAY -> {
-                    val n = shortcuts.size
+                    val validN = validShortcutCount()
+                    val n = if (validN > 0) validN else shortcuts.size
                     if (n > 0) {
-                        Badge("$n", Pal.PANEL, Pal.ICE)
+                        Badge(if (validN > 0) "✓$validN" else "$n", if (validN > 0) Pal.ACCENT else Pal.PANEL, if (validN > 0) Pal.INK else Pal.ICE)
                         Spacer(Modifier.width(6.dp))
                     }
                 }
@@ -2818,77 +2743,159 @@ class OracleUi internal constructor(
                     }
                 }
                 RailItem.SETTINGS -> {
-                    Badge(host.turboSpeedLabel(), Pal.PANEL, Pal.ICE)
+                    Badge(activeTheme.shortLabel, Pal.PANEL, Pal.ICE)
                     Spacer(Modifier.width(6.dp))
                 }
-                RailItem.RESUME -> {}
             }
         }
     }
 
     @Composable
-    private fun ResumePreviewPanel() {
-        val currentCard = cards.firstOrNull { isCurrent(it) } ?: cards.firstOrNull()
-        val newest = currentCard?.newest
+    private fun PlayHeroPanel() {
+        val selectedCard = cards.getOrNull(libIndex) ?: cards.firstOrNull { isCurrent(it) } ?: cards.firstOrNull()
+        val activeCard = cards.firstOrNull { isCurrent(it) } ?: selectedCard
+        val newest = activeCard?.newest
         val liveThumb = rememberPreview(newest?.file, newest?.modified ?: 0L)
-        val fallback = rememberAssetPreview(listOf("showcase_main"))
+        val fallback = rememberAssetPreview(activeCard?.let { romFallbackCandidates(it) } ?: listOf("showcase_main"))
         val preview = liveThumb ?: fallback
+        val heroActions = playHeroActions()
+        val romRowState = rememberLazyListState()
+        LaunchedEffect(libIndex, playSection, inPanel) {
+            if (inPanel && playSection == 1 && cards.isNotEmpty()) {
+                romRowState.animateScrollToItem((libIndex - 1).coerceAtLeast(0))
+            }
+        }
+
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Active ROM Hero Card
             Row(
-                Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(10.dp))
-                    .background(Pal.PANEL).border(1.dp, Pal.LINE, RoundedCornerShape(10.dp))
+                Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp))
+                    .background(Pal.PANEL)
+                    .border(
+                        width = if (inPanel && playSection == 0) 1.5.dp else 1.dp,
+                        color = if (inPanel && playSection == 0) Pal.ACCENT.copy(alpha = 0.75f) else Pal.LINE,
+                        shape = RoundedCornerShape(12.dp),
+                    )
                     .padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
-                    Modifier.width(220.dp).fillMaxHeight().clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF0A0E14)).border(1.dp, Pal.LINE, RoundedCornerShape(8.dp)),
+                    Modifier.width(216.dp).fillMaxHeight().clip(RoundedCornerShape(8.dp))
+                        .background(Pal.WELL).border(1.dp, Pal.LINE, RoundedCornerShape(8.dp)),
                     Alignment.Center,
                 ) {
                     if (preview != null) {
                         Image(preview, menuTitle, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     } else {
-                        CategoryTile("ACTIVE", menuTitle.take(8).uppercase(Locale.US), Pal.ACCENT)
+                        CategoryTile("ORACLE", menuTitle.take(8).uppercase(Locale.US), Pal.ACCENT)
+                    }
+                    if (hasCurrentRom && host.nativeReady()) {
+                        Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+                            Badge("LIVE", Pal.ACCENT, Pal.INK)
+                        }
                     }
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Txt(menuTitle, 18.sp, Pal.TEXT, bold = true)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Badge(if (activeSaveSlot > 0) "Slot $activeSaveSlot" else "No slot", Pal.PANEL2, Pal.ICE)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Txt(activeCard?.entry?.channel?.let { "Oracle - $it" } ?: menuTitle, 18.sp, Pal.TEXT, bold = true)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val b = currentRomBuild.ifEmpty { activeCard?.entry?.build ?: "" }
+                        if (b.isNotEmpty()) Badge(b, Pal.STONE, Pal.INK)
+                        if (currentRomSha256.length >= 8) {
+                            Badge(currentRomSha256.take(8), Pal.PANEL2, Pal.ICE)
+                        }
+                        if (activeSaveSlot > 0) Badge("Slot $activeSaveSlot", Pal.PANEL2, Pal.DIM)
                         if (fastOn) Badge("FF ${host.turboSpeedLabel()}", Pal.ACCENT, Pal.INK)
                         val activeCheats = host.testingTools().activeCheatCount()
-                        if (activeCheats > 0) Badge("$activeCheats Cheats", Pal.PANEL2, Pal.STONE)
+                        if (activeCheats > 0) Badge("$activeCheats Cheats", Pal.PANEL2, Pal.WARN)
+                    }
+                    val validCount = validShortcutCount()
+                    if (validCount > 0) {
+                        Txt("✓ $validCount ROM-valid playtest jump-ins ready in Warps", 11.5.sp, Pal.ACCENT, bold = true)
+                    } else if (activeCard != null) {
+                        Txt(cardCompactMeta(activeCard), 11.sp, Pal.DIM, bold = true)
                     }
                     Spacer(Modifier.weight(1f))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ActionButton("Resume", filled = true, outlined = true, Modifier.weight(1f)) { close() }
-                        ActionButton("Reload ROM", filled = false, outlined = false, Modifier.weight(1f)) {
-                            if (!busy) reloadCurrentRom()
+                        heroActions.forEachIndexed { idx, act ->
+                            val focused = inPanel && playSection == 0 && playActionCol == idx
+                            ActionButton(
+                                label = act.label,
+                                filled = idx == 0 || focused,
+                                outlined = focused,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                if (busy) return@ActionButton
+                                inPanel = true
+                                playSection = 0
+                                playActionCol = idx
+                                act.run()
+                            }
                         }
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ControlChip("ZL", "Menu", Modifier.weight(1f))
-                ControlChip("ZR", if (host.setting("r2_capture")) "Capture" else "Fast Fwd", Modifier.weight(1f))
-                ControlChip("L3", "Rec MP4", Modifier.weight(1f))
-                ControlChip("R3", "Screenshot", Modifier.weight(1f))
-            }
-        }
-    }
 
-    @Composable
-    private fun ControlChip(button: String, action: String, modifier: Modifier) {
-        Row(
-            modifier.height(34.dp).clip(RoundedCornerShape(8.dp))
-                .background(Pal.PANEL).border(1.dp, Pal.LINE, RoundedCornerShape(8.dp))
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Txt(button, 11.5.sp, Pal.ICE, bold = true)
-            Txt(action, 11.5.sp, Pal.DIM, bold = true)
+            // Horizontal ROM Switcher Strip (replaces old separate Oracle Hub!)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Txt("ROM LIBRARY · ${cards.size} ${if (cards.size == 1) "CHANNEL" else "CHANNELS"}", 9.5.sp, Pal.STONE, bold = true)
+                    Spacer(Modifier.weight(1f))
+                    if (selectedCard != null) {
+                        if (selectedCard.entry.previous != null) {
+                            val rbLabel = if (selectedCard.entry.previousBuild.isNotEmpty()) {
+                                "Rollback ${selectedCard.entry.previousBuild}"
+                            } else "Rollback"
+                            SmallStepBtn(rbLabel) { if (!busy) rollbackChannel(selectedCard) }
+                        }
+                        if (selectedCard.entry.olderCopies.isNotEmpty()) {
+                            SmallStepBtn("Prune ${selectedCard.entry.olderCopies.size}") { if (!busy) pruneOlderCopies(selectedCard) }
+                        }
+                        if (!isCurrent(selectedCard)) {
+                            SmallStepBtn("Remove") {
+                                if (!busy) {
+                                    ask(
+                                        "Remove ${selectedCard.entry.channel}?",
+                                        "Deletes ${selectedCard.file.name} and rollback/sidecar files. Battery save (.srm) is kept.",
+                                        "Remove",
+                                    ) { removeChannel(selectedCard) }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (cards.isEmpty()) {
+                    Box(
+                        Modifier.fillMaxWidth().height(92.dp).clip(RoundedCornerShape(10.dp))
+                            .background(Pal.PANEL).border(1.dp, Pal.LINE, RoundedCornerShape(10.dp)),
+                        Alignment.Center,
+                    ) {
+                        Txt(if (loadingLibrary) "Scanning ROMs…" else "No Oracle ROMs found", 12.sp, Pal.DIM)
+                    }
+                } else {
+                    LazyRow(
+                        state = romRowState,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().height(96.dp),
+                    ) {
+                        itemsIndexed(cards) { idx, card ->
+                            CompactRomTile(
+                                card = card,
+                                selected = inPanel && playSection == 1 && idx == libIndex,
+                                current = isCurrent(card),
+                            ) {
+                                if (busy) return@CompactRomTile
+                                inPanel = true
+                                playSection = 1
+                                libIndex = idx
+                                if (isCurrent(card)) close() else boot(card)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -2896,19 +2903,37 @@ class OracleUi internal constructor(
     private fun PlayWarpsGrid(focused: Boolean, modifier: Modifier) {
         val items = filteredWarpCards()
         Column(modifier) {
+            val filterRowState = rememberLazyListState()
+            LaunchedEffect(warpCategory) {
+                filterRowState.animateScrollToItem((warpCategory.ordinal - 1).coerceAtLeast(0))
+            }
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                WarpCategory.values().forEach { cat ->
-                    FilterPill(cat.label, cat == warpCategory) {
-                        warpCategory = cat
-                        warpIndex = 0
-                        status = ""
+                LazyRow(
+                    state = filterRowState,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    itemsIndexed(WarpCategory.values().toList()) { _, cat ->
+                        FilterPill(warpCategoryLabel(cat), cat == warpCategory) {
+                            warpCategory = cat
+                            warpIndex = 0
+                            status = ""
+                        }
                     }
                 }
-                Spacer(Modifier.weight(1f))
+                if (shortcuts.isNotEmpty()) {
+                    FilterPill(
+                        label = if (validOnlyShortcuts) "✓ Valid Only" else "All States",
+                        active = validOnlyShortcuts,
+                        mutedStyle = !validOnlyShortcuts,
+                    ) {
+                        toggleValidOnlyShortcuts()
+                    }
+                }
                 val touch = remember { MutableInteractionSource() }
                 Box(
                     Modifier.clip(RoundedCornerShape(10.dp)).background(Pal.PANEL)
@@ -3036,21 +3061,23 @@ class OracleUi internal constructor(
         modifier: Modifier,
         onClick: () -> Unit,
     ) {
-        val shortcutImg = (item.action as? WarpAction.Shortcut)?.let { rememberShortcutThumb(it.card) }
+        val shortcutAct = item.action as? WarpAction.Shortcut
+        val shortcutImg = shortcutAct?.let { rememberShortcutThumb(it.card) }
         val assetImg = if (shortcutImg == null) rememberAssetPreview(item.previewCandidates) else null
         val preview = shortcutImg ?: assetImg
+        val matchStatus = shortcutAct?.let { shortcutMatch(it.card) }
         val touch = remember { MutableInteractionSource() }
         Column(
             modifier.height(148.dp).clip(RoundedCornerShape(10.dp))
                 .background(if (selected) Pal.PANEL2 else Pal.PANEL)
-                .border(if (selected) 1.5.dp else 1.dp, if (selected) Pal.ACCENT else Pal.LINE, RoundedCornerShape(10.dp))
+                .border(if (selected) 2.dp else 1.dp, if (selected) Pal.GLOW else Pal.LINE, RoundedCornerShape(10.dp))
                 .clickable(interactionSource = touch, indication = null, onClick = onClick)
                 .padding(6.dp),
         ) {
             Box(
                 Modifier.fillMaxWidth().height(96.dp).clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xFF0A0E14))
-                    .border(1.dp, if (selected) Pal.ACCENT.copy(alpha = 0.5f) else Pal.LINE, RoundedCornerShape(6.dp)),
+                    .background(Pal.WELL)
+                    .border(1.dp, if (selected) Pal.ACCENT.copy(alpha = 0.6f) else Pal.LINE, RoundedCornerShape(6.dp)),
                 Alignment.Center,
             ) {
                 if (preview != null) {
@@ -3068,6 +3095,15 @@ class OracleUi internal constructor(
                         accent = categoryAccent(item.category),
                     )
                 }
+                if (matchStatus == PlaytestShortcuts.MatchStatus.MATCH) {
+                    Box(Modifier.align(Alignment.TopStart).padding(4.dp)) {
+                        Badge("✓ VALID", Pal.ACCENT, Pal.INK)
+                    }
+                } else if (matchStatus == PlaytestShortcuts.MatchStatus.STALE) {
+                    Box(Modifier.align(Alignment.TopStart).padding(4.dp)) {
+                        Badge("⚠ OLD BUILD", Pal.WARN, Pal.INK)
+                    }
+                }
                 if (item.badge.isNotEmpty()) {
                     val (bg, fg) = warpBadgeColors(item.badge)
                     Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
@@ -3076,7 +3112,7 @@ class OracleUi internal constructor(
                 }
             }
             Spacer(Modifier.height(5.dp))
-            Txt(item.title, 12.5.sp, if (selected) Pal.ACCENT else Pal.TEXT, bold = true)
+            Txt(item.title, 12.5.sp, if (selected) Pal.GLOW else Pal.TEXT, bold = true)
             Txt(item.tag, 10.sp, Pal.DIM, bold = true)
         }
     }
@@ -3084,7 +3120,7 @@ class OracleUi internal constructor(
     @Composable
     private fun CategoryTile(category: String, code: String, accent: Color) {
         Column(
-            Modifier.fillMaxSize().background(Color(0xFF10161F)).padding(6.dp),
+            Modifier.fillMaxSize().background(Pal.WELL).padding(6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -3179,10 +3215,17 @@ class OracleUi internal constructor(
         val slotLabel = if (entry.slot == SaveStateSlots.AUTO_SLOT) "Auto" else "Slot ${entry.slot}"
         val shortTime = if (!entry.occupied) (if (saving) "Tap Save" else "Empty") else clock(entry.modified)
         val slotSelected = selected
+        val stateBuildNorm = PlaytestShortcuts.normalizeBuild(entry.build)
+        val curBuildNorm = PlaytestShortcuts.normalizeBuild(currentRomBuild)
+        val buildBadge = when {
+            !entry.occupied || stateBuildNorm.isEmpty() || curBuildNorm.isEmpty() -> null
+            stateBuildNorm == curBuildNorm -> "✓ MATCH" to true
+            else -> "⚠ OLD" to false
+        }
         Column(
             modifier.clip(RoundedCornerShape(10.dp))
                 .background(if (selected) Pal.PANEL2 else Pal.PANEL)
-                .border(if (selected) 1.5.dp else 1.dp, if (selected) Pal.ACCENT else Pal.LINE, RoundedCornerShape(10.dp))
+                .border(if (selected) 2.dp else 1.dp, if (selected) Pal.GLOW else Pal.LINE, RoundedCornerShape(10.dp))
                 .semantics { this.selected = slotSelected }
                 .clickable(
                     interactionSource = touch,
@@ -3192,15 +3235,23 @@ class OracleUi internal constructor(
                 )
                 .padding(5.dp),
         ) {
-            Thumb(
-                image = preview,
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                empty = if (saving) "+" else "—",
-                big = saving,
-            )
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                Thumb(
+                    image = preview,
+                    modifier = Modifier.fillMaxSize(),
+                    empty = if (saving) "+" else "—",
+                    big = saving,
+                )
+                if (buildBadge != null) {
+                    val (label, ok) = buildBadge
+                    Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+                        Badge(label, if (ok) Pal.ACCENT else Pal.WARN, Pal.INK)
+                    }
+                }
+            }
             Spacer(Modifier.height(5.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Txt(slotLabel, 11.5.sp, if (selected) Pal.ACCENT else Pal.STONE, bold = true)
+                Txt(slotLabel, 11.5.sp, if (selected) Pal.GLOW else Pal.STONE, bold = true)
                 Spacer(Modifier.weight(1f))
                 Txt(shortTime, 10.5.sp, if (entry.occupied) Pal.TEXT else Pal.DIM, bold = true)
             }
@@ -3523,7 +3574,7 @@ class OracleUi internal constructor(
         ) {
             Box(
                 Modifier.fillMaxWidth().height(80.dp).clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xFF0A0E14)).border(1.dp, Pal.LINE, RoundedCornerShape(6.dp)),
+                    .background(Pal.WELL).border(1.dp, Pal.LINE, RoundedCornerShape(6.dp)),
                 Alignment.Center,
             ) {
                 if (thumb != null) {
@@ -3544,65 +3595,32 @@ class OracleUi internal constructor(
     @Composable
     private fun SettingsPanel() {
         @Suppress("UNUSED_VARIABLE") val tick = settingsTick
-        val quickActions = listOf(
-            CheatCell("Reload ROM", "Disk", false, accentTone = true) { reloadCurrentRom() },
-            CheatCell("Reset", "Boot", false) { triggerResetConsole() },
-            CheatCell("Pin Home", "Icon", false) {
-                host.requestHomeShortcut()
-                status = "Home shortcut requested"
-            },
-            CheatCell("Oracle Hub", "Full", false) { openLibrary() },
-        )
+        val themes = OracleTheme.values()
 
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                quickActions.forEachIndexed { col, cell ->
-                    ChipTile(cell, inPanel && settingsSection == 0 && settingsActionCol == col, Modifier.weight(1f)) {
-                        if (busy) return@ChipTile
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Txt("COLOR SCHEME", 9.5.sp, Pal.STONE, bold = true)
+                Spacer(Modifier.weight(1f))
+                Txt("Active: ${activeTheme.label}", 10.5.sp, Pal.ACCENT, bold = true)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                themes.forEachIndexed { col, theme ->
+                    ThemeSwatchCard(
+                        theme = theme,
+                        active = theme == activeTheme,
+                        focused = inPanel && settingsSection == 0 && settingsThemeCol == col,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        if (busy) return@ThemeSwatchCard
                         inPanel = true
                         settingsSection = 0
-                        settingsActionCol = col
-                        cell.onActivate()
+                        settingsThemeCol = col
+                        selectTheme(theme)
                     }
                 }
             }
 
-            Txt("TEST ROM CHANNELS", 9.5.sp, Pal.STONE, bold = true)
-            if (cards.isEmpty()) {
-                Box(
-                    Modifier.fillMaxWidth().height(72.dp).clip(RoundedCornerShape(8.dp))
-                        .background(Pal.PANEL).border(1.dp, Pal.LINE, RoundedCornerShape(8.dp)),
-                    Alignment.Center,
-                ) {
-                    Txt(if (loadingLibrary) "Scanning ROMs…" else "No ROMs scanned", 11.5.sp, Pal.DIM)
-                }
-            } else {
-                val romRowState = rememberLazyListState()
-                LaunchedEffect(settingsRomIdx, settingsSection) {
-                    if (inPanel && settingsSection == 1) romRowState.animateScrollToItem((settingsRomIdx - 1).coerceAtLeast(0))
-                }
-                LazyRow(
-                    state = romRowState,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth().height(92.dp),
-                ) {
-                    itemsIndexed(cards) { idx, card ->
-                        CompactRomTile(
-                            card = card,
-                            selected = inPanel && settingsSection == 1 && idx == settingsRomIdx,
-                            current = isCurrent(card),
-                        ) {
-                            if (busy) return@CompactRomTile
-                            inPanel = true
-                            settingsSection = 1
-                            settingsRomIdx = idx
-                            if (isCurrent(card)) close() else boot(card)
-                        }
-                    }
-                }
-            }
-
-            Txt("SPEED & CONTROLS", 9.5.sp, Pal.STONE, bold = true)
+            Txt("CONTROLS & DISPLAY", 9.5.sp, Pal.STONE, bold = true)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 val cellRows = settingsCells.chunked(2)
                 cellRows.forEachIndexed { rIdx, pair ->
@@ -3614,15 +3632,15 @@ class OracleUi internal constructor(
                                 SettingCell.Speed -> host.turboSpeedLabel() to true
                                 is SettingCell.Toggle -> {
                                     val on = host.setting(cell.key)
-                                    val txt = if (cell.key == "r2_capture") {
-                                        if (on) "Capture" else "Fast Fwd"
-                                    } else {
-                                        if (on) "ON" else "OFF"
+                                    val txt = when (cell.key) {
+                                        "r2_capture" -> if (on) "Capture" else "Fast Fwd"
+                                        "touch_menu" -> if (on) "ON" else "OFF (Pad)"
+                                        else -> if (on) "ON" else "OFF"
                                     }
                                     txt to (if (cell.key == "r2_capture") !on else on)
                                 }
                             }
-                            val focused = inPanel && settingsSection == 2 && settingsGridIdx == globalIdx
+                            val focused = inPanel && settingsSection == 1 && settingsGridIdx == globalIdx
                             ChipTile(
                                 CheatCell(cell.label, valueLabel, isOn) { activateSettingCell(cell) },
                                 focused = focused,
@@ -3630,17 +3648,64 @@ class OracleUi internal constructor(
                             ) {
                                 if (busy) return@ChipTile
                                 inPanel = true
-                                settingsSection = 2
+                                settingsSection = 1
                                 settingsGridIdx = globalIdx
                                 activateSettingCell(cell)
                             }
+                        }
+                        if (pair.size == 1) {
+                            Spacer(Modifier.weight(1f))
                         }
                     }
                 }
             }
 
             val socket = socketMeta.ifEmpty { "tcp://127.0.0.1:${StatusManifest.PORT}" }
-            Txt("ZL Menu · ZR Fast Fwd · L3 Rec · R3 Shot · $socket", 10.5.sp, Pal.ICE, bold = true)
+            val buildInfo = buildList {
+                if (currentRomBuild.isNotEmpty()) add(currentRomBuild)
+                if (currentRomSha256.length >= 8) add(currentRomSha256.take(8))
+                add(socket)
+            }.joinToString(" · ")
+            Txt("ZL Menu · L1/R1 Tabs · ZR Fast Fwd · $buildInfo", 10.sp, Pal.ICE, bold = true)
+        }
+    }
+
+    @Composable
+    private fun ThemeSwatchCard(
+        theme: OracleTheme,
+        active: Boolean,
+        focused: Boolean,
+        modifier: Modifier,
+        onClick: () -> Unit,
+    ) {
+        val p = theme.palette
+        val touch = remember { MutableInteractionSource() }
+        Column(
+            modifier.height(66.dp).clip(RoundedCornerShape(10.dp))
+                .background(p.PANEL)
+                .border(
+                    width = if (focused) 2.dp else if (active) 1.5.dp else 1.dp,
+                    color = when {
+                        focused -> Pal.GLOW
+                        active -> p.ACCENT
+                        else -> Pal.LINE
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                )
+                .clickable(interactionSource = touch, indication = null, onClick = onClick)
+                .padding(horizontal = 9.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(Modifier.size(12.dp).clip(CircleShape).background(p.BG).border(1.dp, p.LINE, CircleShape))
+                Box(Modifier.size(12.dp).clip(CircleShape).background(p.ACCENT))
+                Box(Modifier.size(12.dp).clip(CircleShape).background(p.STONE))
+                Spacer(Modifier.weight(1f))
+                if (active) {
+                    Badge("✓", p.ACCENT, p.INK)
+                }
+            }
+            Txt(theme.label, 11.5.sp, p.TEXT, bold = true)
         }
     }
 
@@ -3652,9 +3717,9 @@ class OracleUi internal constructor(
         val preview = liveThumb ?: fallback
         val touch = remember { MutableInteractionSource() }
         Row(
-            Modifier.width(196.dp).fillMaxHeight().clip(RoundedCornerShape(8.dp))
+            Modifier.width(196.dp).fillMaxHeight().clip(RoundedCornerShape(10.dp))
                 .background(if (selected) Pal.PANEL2 else Pal.PANEL)
-                .border(if (selected) 1.5.dp else 1.dp, if (selected) Pal.ACCENT else Pal.LINE, RoundedCornerShape(8.dp))
+                .border(if (selected) 2.dp else 1.dp, if (selected) Pal.GLOW else Pal.LINE, RoundedCornerShape(10.dp))
                 .clickable(interactionSource = touch, indication = null, onClick = onClick)
                 .padding(6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -3662,7 +3727,7 @@ class OracleUi internal constructor(
         ) {
             Box(
                 Modifier.width(76.dp).fillMaxHeight().clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xFF0A0E14)).border(1.dp, Pal.LINE, RoundedCornerShape(6.dp)),
+                    .background(Pal.WELL).border(1.dp, Pal.LINE, RoundedCornerShape(6.dp)),
                 Alignment.Center,
             ) {
                 if (preview != null) {
@@ -3847,7 +3912,7 @@ class OracleUi internal constructor(
     @Composable
     private fun Thumb(image: ImageBitmap?, modifier: Modifier, empty: String, big: Boolean = false) {
         Box(
-            modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFF0A0E14))
+            modifier.clip(RoundedCornerShape(6.dp)).background(Pal.WELL)
                 .border(1.dp, Pal.LINE, RoundedCornerShape(6.dp)),
             Alignment.Center,
         ) {
@@ -3945,8 +4010,12 @@ class OracleUi internal constructor(
     }
 
     private fun panelMeta(item: RailItem): String = when (item) {
-        RailItem.RESUME -> menuTitle
-        RailItem.PLAY -> "${filteredWarpCards().size} targets"
+        RailItem.RESUME -> "${cards.size} ROMs · ${activeTheme.shortLabel}"
+        RailItem.PLAY -> {
+            val validN = validShortcutCount()
+            val validNote = if (validN > 0) " · ✓$validN valid" else ""
+            "${filteredWarpCards().size} targets$validNote"
+        }
         RailItem.STATES -> "${states.count { it.occupied }} saved · ${if (statesSaveMode) "Save" else "Load"}"
         RailItem.CHEATS -> {
             val active = host.testingTools().activeCheatCount()
@@ -3956,29 +4025,20 @@ class OracleUi internal constructor(
             val rec = if (host.isVideoRecording()) "REC ${MediaCapture.formatDuration(host.videoRecordingElapsedSeconds())} · " else ""
             "$rec${captures.size} recent"
         }
-        RailItem.SETTINGS -> "${cards.size} ROMs · ${host.turboSpeedLabel()}"
-    }
-
-    private fun hubHints(): List<Pair<String, String>> {
-        val resume = if (host.nativeReady() && hasCurrentRom) listOf("B / ZL" to "Resume") else emptyList()
-        return when (hubTab) {
-            HUB_TAB_WARPS -> listOf("A" to "Warp", "L1/R1" to "Tab", "Y" to "Rescan") + resume
-            HUB_TAB_SAVES -> listOf("A" to "Load", "L1/R1" to "Tab", "Y" to "Rescan") + resume
-            else -> listOf("A" to "Play", "L1/R1" to "Tab", "D-PAD" to "Browse") + resume
-        }
+        RailItem.SETTINGS -> "${activeTheme.label} · ${host.turboSpeedLabel()}"
     }
 
     private fun menuHints(item: RailItem): List<Pair<String, String>> {
         if (!inPanel) {
-            return listOf("A / RIGHT" to "Open", "B / ZL / START" to "Resume", "D-PAD" to "Move")
+            return listOf("A / RIGHT" to "Open", "L1/R1" to "Section", "Y" to "Quick Save", "B / ZL" to "Resume")
         }
         return when (item) {
-            RailItem.PLAY -> listOf("A" to "Launch", "L1/R1" to "Filter", "Y" to "Rescan", "B" to "Rail")
-            RailItem.STATES -> listOf("A" to (if (statesSaveMode) "Save" else "Load"), "L1/R1" to "Mode", "X" to "Page", "Y" to "Delete", "B" to "Rail")
-            RailItem.CHEATS -> listOf("A" to "Toggle", "L1/R1" to "Tab", "B" to "Rail")
-            RailItem.CAPTURE -> listOf("A" to "Capture", "D-PAD" to "Move", "B" to "Rail")
-            RailItem.SETTINGS -> listOf("A" to "Select", "D-PAD" to "Move", "B" to "Rail")
-            RailItem.RESUME -> listOf("A" to "Resume", "B" to "Close")
+            RailItem.RESUME -> listOf("A" to "Select", "L1/R1" to "Section", "Y" to (if (playSection == 0) "Quick Save" else "Manage ROM"), "B" to "Rail")
+            RailItem.PLAY -> listOf("A" to "Launch", "L1/R1" to "Section", "X" to "Filter", "Y" to (if (shortcuts.isNotEmpty()) "Valid Only" else "Rescan"), "B" to "Rail")
+            RailItem.STATES -> listOf("A" to (if (statesSaveMode) "Save" else "Load"), "L1/R1" to "Section", "X" to "Load/Save", "Y" to "Delete", "B" to "Rail")
+            RailItem.CHEATS -> listOf("A" to "Toggle", "L1/R1" to "Section", "X" to "Tab", "B" to "Rail")
+            RailItem.CAPTURE -> listOf("A" to "Capture", "L1/R1" to "Section", "B" to "Rail")
+            RailItem.SETTINGS -> listOf("A" to "Toggle", "L1/R1" to "Section", "X" to "Theme", "B" to "Rail")
         }
     }
 
@@ -4011,7 +4071,8 @@ class OracleUi internal constructor(
     }
 
     private fun categoryAccent(cat: WarpCategory): Color = when (cat) {
-        WarpCategory.FEATURED -> Pal.ACCENT
+        WarpCategory.STATES -> Pal.ACCENT
+        WarpCategory.FEATURED -> Pal.STONE
         WarpCategory.OVERWORLD -> Pal.ACCENT
         WarpCategory.DUNGEONS -> Pal.ICE
         WarpCategory.BOSSES -> Pal.RED
@@ -4019,10 +4080,6 @@ class OracleUi internal constructor(
     }
 
     companion object {
-        private const val HUB_TAB_ROMS = 0
-        private const val HUB_TAB_WARPS = 1
-        private const val HUB_TAB_SAVES = 2
-        private val HUB_TABS = listOf("Test ROMs", "Play & Warps", "States")
         private const val TAB_LIVE = "Live"
         private const val SLOTS_PER_PAGE = 8
 
@@ -4272,10 +4329,19 @@ class OracleUi internal constructor(
         )
 
         private fun inferShortcutCategory(card: PlaytestShortcuts.Card): WarpCategory {
-            val s = "${card.id} ${card.title} ${card.subtitle}".lowercase(Locale.US)
+            val cat = card.category.trim().lowercase(Locale.US)
+            if (cat.isNotEmpty()) {
+                when {
+                    cat.contains("boss") -> return WarpCategory.BOSSES
+                    cat.contains("dungeon") || cat.contains("shrine") -> return WarpCategory.DUNGEONS
+                    cat.contains("overworld") || cat == "ow" -> return WarpCategory.OVERWORLD
+                    cat.contains("room") -> return WarpCategory.ROOMS
+                }
+            }
+            val s = "${card.id} ${card.title} ${card.subtitle} ${card.badge}".lowercase(Locale.US)
             return when {
                 s.contains("boss") -> WarpCategory.BOSSES
-                s.contains("dungeon") || Regex("\\bd[1-8]\\b").containsMatchIn(s) -> WarpCategory.DUNGEONS
+                s.contains("dungeon") || s.contains("shrine") || Regex("\\bd[1-8]\\b").containsMatchIn(s) -> WarpCategory.DUNGEONS
                 s.contains("room") || s.contains("house") || s.contains("tavern") -> WarpCategory.ROOMS
                 else -> WarpCategory.OVERWORLD
             }

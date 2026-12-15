@@ -234,6 +234,45 @@ public final class PlaytestShortcutsTest {
             PlaytestShortcuts.LaunchResult errEmpty = PlaytestShortcuts.launchCard(emptyCard, launcher);
             check(!errEmpty.ok && errEmpty.message.contains("no state, save, or ROM"), "Card with no payload fails cleanly");
 
+            // 8. ROM SHA-256, build, and category parsing + matchStatus() checks
+            String shaB102 = "7899ac8440d4c924b51e78490ff668bd477b8369265509bda478f33d8e085e03";
+            String shaOld  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            File b102CardDir = writeCard(extPlaytest, "01_captain_phantom",
+                    "{\"id\":\"01_captain_phantom\",\"title\":\"Captain Phantom\",\"subtitle\":\"Room $29\",\"badge\":\"BOSS\","
+                            + "\"category\":\"Bosses\",\"order\":1,\"rom\":\"Oracle - Main.sfc\","
+                            + "\"rom_sha256\":\"" + shaB102.toUpperCase() + "\",\"build\":\"v0.9.0-b102\"}");
+            PlaytestShortcuts.Card b102Card = PlaytestShortcuts.parseCard(b102CardDir,
+                    new String(Files.readAllBytes(new File(b102CardDir, "card.json").toPath()), StandardCharsets.UTF_8));
+            check(b102Card != null && b102Card.romSha256.equals(shaB102)
+                    && b102Card.build.equals("v0.9.0-b102") && b102Card.category.equals("Bosses"),
+                    "Parses rom_sha256 (lowercased), build, and category fields");
+            check(b102Card.matchStatus(shaB102, "b102") == PlaytestShortcuts.MatchStatus.MATCH,
+                    "Exact SHA-256 match returns MATCH");
+            check(b102Card.matchStatus("7899ac84", "b102") == PlaytestShortcuts.MatchStatus.MATCH,
+                    "Short 8-char SHA-256 prefix returns MATCH");
+            check(b102Card.matchStatus(shaOld, "b102") == PlaytestShortcuts.MatchStatus.STALE,
+                    "Mismatched SHA-256 returns STALE even when build label matches");
+            check(b102Card.matchStatus("", "b102") == PlaytestShortcuts.MatchStatus.MATCH,
+                    "Falls back to normalized build match (v0.9.0-b102 vs b102) when current SHA empty");
+            check(b102Card.matchStatus("", "b101") == PlaytestShortcuts.MatchStatus.STALE,
+                    "Falls back to build mismatch (v0.9.0-b102 vs b101) -> STALE");
+            check(b102Card.matchStatus("", "") == PlaytestShortcuts.MatchStatus.UNKNOWN,
+                    "Missing current SHA and build -> UNKNOWN");
+
+            File legacyCardDir = writeCard(extPlaytest, "legacy_card", "{\"title\":\"Legacy Card\"}");
+            PlaytestShortcuts.Card legacyCard = PlaytestShortcuts.parseCard(legacyCardDir,
+                    new String(Files.readAllBytes(new File(legacyCardDir, "card.json").toPath()), StandardCharsets.UTF_8));
+            check(legacyCard != null && legacyCard.romSha256.isEmpty() && legacyCard.build.isEmpty()
+                    && legacyCard.category.isEmpty()
+                    && legacyCard.matchStatus(shaB102, "b102") == PlaytestShortcuts.MatchStatus.UNKNOWN,
+                    "Card without rom_sha256/build returns UNKNOWN");
+
+            String mainRomSha = PlaytestShortcuts.sha256Hex(mainRom);
+            check(mainRomSha.length() == 64 && mainRomSha.matches("[0-9a-f]{64}"),
+                    "sha256Hex computes valid 64-char lowercase hex digest");
+            check(PlaytestShortcuts.sha256Hex(temp.resolve("does_not_exist").toFile()).isEmpty(),
+                    "sha256Hex returns empty string on missing file");
+
             System.out.println("PlaytestShortcutsTest: " + checks + " checks passed");
         } finally {
             try (Stream<Path> paths = Files.walk(temp)) {

@@ -46,8 +46,8 @@ android {
         targetSdk 30
         // Shipping = PGO optimize (must outrank generate + non-PGO handheld).
         // generate is lower so train installs can replace shipping with -d.
-        versionCode pgoMode == "optimize" ? 1985 : (pgoMode == "generate" ? 1984 : 1983)
-        versionName pgoMode == "optimize" ? "0.1.59-pgo" : (pgoMode == "generate" ? "0.1.59-pgo-gen" : "0.1.59")
+        versionCode pgoMode == "optimize" ? 1986 : (pgoMode == "generate" ? 1985 : 1984)
+        versionName pgoMode == "optimize" ? "0.1.60-pgo" : (pgoMode == "generate" ? "0.1.60-pgo-gen" : "0.1.60")
         ndk {
             abiFilters 'arm64-v8a'
         }
@@ -134,6 +134,12 @@ tasks.register("syncOracleData", Copy) {
     }
     from(oracleDebugDir) {
         include oracleSharedFiles
+        eachFile { details ->
+            def committed = new File(file("src/main/assets/oracle"), details.path)
+            if (committed.isFile() && committed.lastModified() >= details.file.lastModified()) {
+                details.exclude()
+            }
+        }
     }
     into file("src/main/assets/oracle")
 }

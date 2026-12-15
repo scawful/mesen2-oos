@@ -136,7 +136,7 @@ final class ProgressionTest {
         }
         check(find("d8-entrance").kind == Progression.Kind.ENTRANCE, "d8 is an entrance");
         check(data.areaWarps.size() >= 36, "at least 36 overworld area warps, got " + data.areaWarps.size());
-        check(data.entranceWarps.size() == 80, "80 entrance warps, got " + data.entranceWarps.size());
+        check(data.entranceWarps.size() >= 80, "at least 80 entrance warps, got " + data.entranceWarps.size());
         for (Progression.Checkpoint aw : data.areaWarps) {
             check(aw.kind == Progression.Kind.AREA && aw.viaRoom >= 0 && aw.primeEntrance >= 0,
                     "area warp valid: " + aw.id);

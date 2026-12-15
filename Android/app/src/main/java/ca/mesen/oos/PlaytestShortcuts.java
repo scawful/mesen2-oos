@@ -6,6 +6,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -14,6 +15,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * File-backed playtest shortcut cards for instant jump-in testing on handhelds.
@@ -36,6 +39,16 @@ public final class PlaytestShortcuts {
     public static final String DISPLAY_PATH = "/Android/data/ca.mesen.oos/files/Playtest/";
     public static final int DEFAULT_ORDER = 100;
     static final int MAX_CARD_JSON_BYTES = 256 * 1024;
+    private static final int MIN_SHA_PREFIX_LEN = 8;
+    private static final Pattern BUILD_TAG_PATTERN =
+            Pattern.compile("(?:^|[-_\\s.])([bl]\\d+)(?:$|[^0-9a-z])", Pattern.CASE_INSENSITIVE);
+
+    /** Validity of a playtest card against the currently loaded ROM. */
+    public enum MatchStatus {
+        MATCH,
+        STALE,
+        UNKNOWN
+    }
 
     private PlaytestShortcuts() {}
 
@@ -45,6 +58,7 @@ public final class PlaytestShortcuts {
         public final String title;
         public final String subtitle;
         public final String badge;
+        public final String category;
         public final int order;
         public final File directory;
         public final String stateName;
@@ -55,6 +69,8 @@ public final class PlaytestShortcuts {
         public final String srmName;
         public final File srmFile;
         public final String rom;
+        public final String romSha256;
+        public final String build;
         public final long thumbModified;
 
         Card(
@@ -62,6 +78,7 @@ public final class PlaytestShortcuts {
                 String title,
                 String subtitle,
                 String badge,
+                String category,
                 int order,
                 File directory,
                 String stateName,
@@ -71,11 +88,14 @@ public final class PlaytestShortcuts {
                 File thumbFile,
                 String srmName,
                 File srmFile,
-                String rom) {
+                String rom,
+                String romSha256,
+                String build) {
             this.id = id;
             this.title = title;
             this.subtitle = subtitle;
             this.badge = badge;
+            this.category = category;
             this.order = order;
             this.directory = directory;
             this.stateName = stateName;
@@ -86,6 +106,8 @@ public final class PlaytestShortcuts {
             this.srmName = srmName;
             this.srmFile = srmFile;
             this.rom = rom;
+            this.romSha256 = romSha256;
+            this.build = build;
             if (thumbFile != null && thumbFile.isFile()) {
                 this.thumbModified = thumbFile.lastModified();
             } else if (stateFile != null && stateFile.isFile()) {
@@ -109,6 +131,33 @@ public final class PlaytestShortcuts {
 
         public boolean hasRom() {
             return !rom.isEmpty();
+        }
+
+        /**
+         * Compares this card's declared ROM SHA-256 and/or build ID against the running ROM.
+         * SHA-256 is authoritative when both sides have one; otherwise falls back to build tag.
+         */
+        public MatchStatus matchStatus(String currentRomSha256, String currentBuild) {
+            String cardSha = cleanHex(this.romSha256);
+            String curSha = cleanHex(currentRomSha256);
+            if (!cardSha.isEmpty() && !curSha.isEmpty()) {
+                if (cardSha.equals(curSha)) {
+                    return MatchStatus.MATCH;
+                }
+                if (cardSha.length() >= MIN_SHA_PREFIX_LEN && curSha.startsWith(cardSha)) {
+                    return MatchStatus.MATCH;
+                }
+                if (curSha.length() >= MIN_SHA_PREFIX_LEN && cardSha.startsWith(curSha)) {
+                    return MatchStatus.MATCH;
+                }
+                return MatchStatus.STALE;
+            }
+            String cardBuild = normalizeBuild(this.build);
+            String curBuild = normalizeBuild(currentBuild);
+            if (!cardBuild.isEmpty() && !curBuild.isEmpty()) {
+                return cardBuild.equals(curBuild) ? MatchStatus.MATCH : MatchStatus.STALE;
+            }
+            return MatchStatus.UNKNOWN;
         }
     }
 
@@ -240,6 +289,7 @@ public final class PlaytestShortcuts {
         }
         String subtitle = cleanString(obj.get("subtitle"));
         String badge = cleanString(obj.get("badge"));
+        String category = cleanString(obj.get("category"));
         int order = parseOrder(obj.get("order"));
 
         boolean stateExplicit = false;
@@ -264,12 +314,15 @@ public final class PlaytestShortcuts {
         File srmFile = existingInside(directory, srmName);
 
         String rom = cleanString(obj.get("rom"));
+        String romSha256 = cleanHex(cleanString(obj.get("rom_sha256")));
+        String build = cleanString(obj.get("build"));
 
         return new Card(
                 id,
                 title,
                 subtitle,
                 badge,
+                category,
                 order,
                 directory,
                 stateName,
@@ -279,7 +332,9 @@ public final class PlaytestShortcuts {
                 thumbFile,
                 srmName,
                 srmFile,
-                rom);
+                rom,
+                romSha256,
+                build);
     }
 
     /** Returns the one-time backup path for a ROM's live {@code .srm} file. */
@@ -557,6 +612,70 @@ public final class PlaytestShortcuts {
                 tmp.delete();
                 throw new IOException("Could not replace " + dst.getName());
             }
+        }
+    }
+
+    /** Normalizes build labels such as "v0.9.0-b102" and "B102" into "b102". */
+    public static String normalizeBuild(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        Matcher m = BUILD_TAG_PATTERN.matcher(trimmed);
+        String last = "";
+        while (m.find()) {
+            last = m.group(1);
+        }
+        if (!last.isEmpty()) {
+            return last.toLowerCase(Locale.ROOT);
+        }
+        return trimmed.toLowerCase(Locale.ROOT);
+    }
+
+    private static String cleanHex(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String trimmed = raw.trim().toLowerCase(Locale.ROOT);
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        for (int i = 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+            if (!hex) {
+                return "";
+            }
+        }
+        return trimmed;
+    }
+
+    /** Computes lowercase hex SHA-256 of a file on disk, or "" if unavailable. */
+    public static String sha256Hex(File file) {
+        if (file == null || !file.isFile()) {
+            return "";
+        }
+        try (FileInputStream in = new FileInputStream(file)) {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                md.update(buf, 0, n);
+            }
+            byte[] digest = md.digest();
+            char[] hex = new char[digest.length * 2];
+            final char[] digits = "0123456789abcdef".toCharArray();
+            for (int i = 0; i < digest.length; i++) {
+                int v = digest[i] & 0xFF;
+                hex[i * 2] = digits[v >>> 4];
+                hex[i * 2 + 1] = digits[v & 0x0F];
+            }
+            return new String(hex);
+        } catch (Exception ignored) {
+            return "";
         }
     }
 }
