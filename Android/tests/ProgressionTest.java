@@ -89,6 +89,7 @@ final class ProgressionTest {
         testRefusesWithoutSaveSlot();
         testWorldSwitchSyncsSram();
         testCheckpointRoomFall();
+        testEnsurePlayableRecovery();
         System.out.println("ProgressionTest OK (" + checks + " checks)");
     }
 
@@ -359,8 +360,14 @@ final class ProgressionTest {
 
     static void testFallToRoom() {
         Emu overworld = new Emu(0x09, 0);
-        check(Progression.fallToRoom(0x0104, overworld).contains("module $07"),
-                "fallToRoom refused outdoors");
+        overworld.landRoom = 0x0012;
+        String outdoorOk = Progression.fallToRoom(0x0104, overworld);
+        check("Fell into room $0104".equals(outdoorOk),
+                "fallToRoom auto-primes indoor from overworld: " + outdoorOk);
+        check(overworld.wram.get(Progression.ENTRANCE) == Progression.SAFE_INDOOR_ENTRANCE,
+                "fallToRoom primed safe indoor entrance $01");
+        check(overworld.wram.get(Progression.ROOM) == 0x04 && overworld.wram.get(Progression.ROOM + 1) == 0x01,
+                "overworld fallToRoom wrote target room $0104");
         Emu dungeon = new Emu(0x07, 1);
         check(Progression.fallToRoom(Progression.MAX_ROOM_ID + 1, dungeon).contains("out of range"),
                 "out of range room refused");
@@ -370,6 +377,104 @@ final class ProgressionTest {
         check(dungeon.wram.get(Progression.PREV_ROOM) == 0x12, "prev room recorded");
         check(dungeon.wram.get(Progression.ROOM) == 0x04 && dungeon.wram.get(Progression.ROOM + 1) == 0x01,
                 "target room $0104 written");
+    }
+
+    /** Interactive fake emulator supporting reset + Start/A/B button pulses for ensurePlayable tests. */
+    static final class RecoverableEmu implements Progression.Host {
+        final Map<Integer, Integer> wram = new HashMap<>();
+        final Map<Integer, Integer> sram = new HashMap<>();
+        final List<String> log = new ArrayList<>();
+        long now;
+        boolean paused;
+        boolean freezeNmi;
+        boolean emptyFileSelect;
+        int resets;
+        int pulses;
+        int snesFrame = 10;
+
+        RecoverableEmu(int module, int sub, int indoors) {
+            wram.put(Progression.MODULE, module);
+            wram.put(Progression.SUBMODULE, sub);
+            wram.put(Progression.INDOORS, indoors);
+            wram.put(Progression.SNES_FRAME, snesFrame);
+            sram.put(Progression.SRAM_ACTIVE_SLOT, 0x02);
+        }
+
+        public int readByte(int addr) {
+            if (addr == Progression.SNES_FRAME) return snesFrame & 0xFF;
+            return wram.getOrDefault(addr, 0);
+        }
+        public boolean writeByte(int addr, int value) {
+            wram.put(addr, value & 0xFF);
+            return true;
+        }
+        public int readSram(int offset) { return sram.getOrDefault(offset, 0); }
+        public boolean writeSram(int offset, int value) { sram.put(offset, value & 0xFF); return true; }
+        public void pause() { paused = true; }
+        public boolean isPaused() { return paused; }
+        public void resume() { paused = false; }
+        public boolean supportsRecoveryControls() { return true; }
+        public void reset() {
+            resets++;
+            freezeNmi = false;
+            wram.put(Progression.MODULE, 0x00);
+            wram.put(Progression.SUBMODULE, 0x00);
+            wram.put(Progression.INDOORS, 0x00);
+            log.add("reset");
+        }
+        public void pulseButton(int buttonId, long holdMs) {
+            pulses++;
+            log.add("pulse:" + buttonId);
+            int m = readByte(Progression.MODULE);
+            if (m <= 0x03 && (buttonId == Progression.BTN_START || buttonId == Progression.BTN_A)) {
+                wram.put(Progression.MODULE, 0x01); // advance toward file select
+                if (pulses >= 2 && !emptyFileSelect) {
+                    wram.put(Progression.MODULE, 0x09); // entered play
+                    wram.put(Progression.SUBMODULE, 0x00);
+                }
+            } else if (m == 0x0E && (buttonId == Progression.BTN_START || buttonId == Progression.BTN_B)) {
+                wram.put(Progression.MODULE, 0x09);
+                wram.put(Progression.SUBMODULE, 0x00);
+            }
+            sleepMs(holdMs);
+        }
+        public long nowMs() { return now; }
+        public void sleepMs(long ms) {
+            now += ms;
+            if (!freezeNmi && !paused) {
+                snesFrame = (snesFrame + 1) & 0xFF;
+            }
+        }
+    }
+
+    static void testEnsurePlayableRecovery() {
+        // 1. Title screen -> auto-enters save file into play module $09.
+        RecoverableEmu title = new RecoverableEmu(0x00, 0x00, 0);
+        String titleErr = Progression.ensurePlayable(title);
+        check(titleErr == null, "title screen auto-entered play: " + titleErr);
+        check(title.readByte(Progression.MODULE) == 0x09, "reached overworld module $09");
+        check(title.pulses >= 2, "pulsed Start/A to pass title & file select");
+
+        // 2. Item subscreen ($0E) -> auto-exits subscreen back into play.
+        RecoverableEmu subscreen = new RecoverableEmu(0x0E, 0x01, 0);
+        String subErr = Progression.ensurePlayable(subscreen);
+        check(subErr == null, "subscreen exited into play: " + subErr);
+        check(subscreen.readByte(Progression.MODULE) == 0x09, "subscreen returned to $09");
+
+        // 3. Crashed / invalid module ($FF) with frozen NMI -> auto-resets then enters play.
+        RecoverableEmu crashed = new RecoverableEmu(0xFF, 0x00, 0);
+        crashed.freezeNmi = true;
+        String crashErr = Progression.ensurePlayable(crashed);
+        check(crashErr == null, "crashed console auto-reset & recovered: " + crashErr);
+        check(crashed.resets == 1, "triggered clean console reset");
+        check(crashed.readByte(Progression.MODULE) == 0x09, "recovered into active play");
+
+        // 4. Empty file select slot -> fails cleanly without hanging.
+        RecoverableEmu empty = new RecoverableEmu(0x01, 0x00, 0);
+        empty.emptyFileSelect = true;
+        String emptyErr = Progression.ensurePlayable(empty);
+        check(emptyErr != null && emptyErr.contains("save file"),
+                "empty file select returns actionable error: " + emptyErr);
     }
 
     static void check(boolean ok, String message) {

@@ -340,6 +340,7 @@ class OracleUi internal constructor(
     private var activeTheme by mutableStateOf(OracleTheme.fromId(host.themeId()))
     private val Pal: OraclePalette get() = activeTheme.palette
     private var status by mutableStateOf("")
+    private var recoveryBanner by mutableStateOf("")
     private var busy by mutableStateOf(false)
     private var confirm by mutableStateOf<Confirm?>(null)
     private var confirmYes by mutableStateOf(false)
@@ -455,6 +456,7 @@ class OracleUi internal constructor(
         SettingCell.Toggle("gpu", "GPU Blit"),
         SettingCell.Toggle("hud", "Keep HUD"),
         SettingCell.Toggle("hotkeys", "L3/R3 Keys"),
+        SettingCell.Toggle("auto_recovery", "Auto Recovery"),
     )
 
     private val cheatTabs = listOf(TAB_LIVE) + Inventory.tabs()
@@ -467,6 +469,7 @@ class OracleUi internal constructor(
     internal val isLoadingCaptures: Boolean get() = loadingCaptures
     internal val isLoadingItems: Boolean get() = loadingItems
     internal val currentStatus: String get() = status
+    internal val currentRecoveryBanner: String get() = recoveryBanner
     internal val currentMenuTitle: String get() = menuTitle
     internal val currentSocketMeta: String get() = socketMeta
     internal val currentActiveSaveSlot: Int get() = activeSaveSlot
@@ -513,6 +516,16 @@ class OracleUi internal constructor(
         openUnified(focusPlayPanel = false)
     }
 
+    fun openWarpsAfterCrashRecovery(banner: String) {
+        openUnified(focusPlayPanel = true)
+        rail = RailItem.PLAY.ordinal
+        inPanel = true
+        warpCategory = WarpCategory.FEATURED
+        warpIndex = 0
+        recoveryBanner = banner
+        status = banner
+    }
+
     private fun openUnified(focusPlayPanel: Boolean) {
         val wasClosed = screen == Screen.CLOSED
         activeTheme = OracleTheme.fromId(host.themeId())
@@ -538,6 +551,7 @@ class OracleUi internal constructor(
         if (screen == Screen.CLOSED) return
         screen = Screen.CLOSED
         confirm = null
+        recoveryBanner = ""
         host.uiClosed()
     }
 
@@ -1148,6 +1162,7 @@ class OracleUi internal constructor(
     }
 
     private fun activateWarpCard(item: WarpCardItem) {
+        recoveryBanner = ""
         when (val act = item.action) {
             is WarpAction.Shortcut -> launchShortcut(act.card)
             is WarpAction.Feature -> withHubRomBooted { runFeature(act.jump) }
@@ -1169,16 +1184,6 @@ class OracleUi internal constructor(
         }
     }
 
-    private fun checkIdleProblem(): String? {
-        val module = hostMemory.readByte(Inventory.MODULE)
-        val sub = hostMemory.readByte(Inventory.SUBMODULE)
-        if (module < 0 || sub < 0) return "Could not read game state"
-        if (!Progression.isPlayModule(module) || sub != 0) {
-            return String.format(Locale.ROOT, "Resume normal play first (module $%02X sub $%02X)", module, sub)
-        }
-        return null
-    }
-
     private fun runCheckpoint(cp: Progression.Checkpoint) {
         if (!host.nativeReady()) {
             status = "Emulator starting…"
@@ -1188,19 +1193,11 @@ class OracleUi internal constructor(
         ask(
             "Warp to ${crispCheckpointTitle(cp)}?",
             if (slot > 0) "Sets slot $slot progress to beat ${cp.beat}."
-            else "No save file is loaded (\$701FFE names no slot); the checkpoint will refuse.",
+            else "Auto-enters save file if needed, then sets progress to beat ${cp.beat}.",
             "Warp",
         ) {
-            work("Checking state…", {
-                checkIdleProblem()
-            }) { problem ->
-                if (problem != null) {
-                    status = problem
-                } else {
-                    close()
-                    host.startCheckpoint(cp.id)
-                }
-            }
+            close()
+            host.startCheckpoint(cp.id)
         }
     }
 
@@ -1258,16 +1255,8 @@ class OracleUi internal constructor(
             }
             return
         }
-        work("Checking state…", {
-            checkIdleProblem()
-        }) { problem ->
-            if (problem != null) {
-                status = problem
-            } else {
-                close()
-                host.startPreset(preset.id)
-            }
-        }
+        close()
+        host.startPreset(preset.id)
     }
 
     private fun playWarpKey(key: Key, exitPanelOnEdge: Boolean) {
@@ -2496,6 +2485,7 @@ class OracleUi internal constructor(
                 status = when (cell.key) {
                     "r2_capture" -> if (next) "ZR Mode: Capture" else "ZR Mode: Fast Forward (${host.turboSpeedLabel()})"
                     "touch_menu" -> if (next) "Touch opens menu: ON" else "Touch opens menu: OFF (Controller only)"
+                    "auto_recovery" -> if (next) "Auto Recovery: ON (SNES crash watchdog)" else "Auto Recovery: OFF"
                     else -> "${cell.label}: ${if (next) "ON" else "OFF"}"
                 }
             }
@@ -2903,6 +2893,23 @@ class OracleUi internal constructor(
     private fun PlayWarpsGrid(focused: Boolean, modifier: Modifier) {
         val items = filteredWarpCards()
         Column(modifier) {
+            if (recoveryBanner.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Pal.WARN.copy(alpha = 0.16f))
+                        .border(1.dp, Pal.WARN, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Badge("RECOVERED", Pal.WARN, Pal.INK)
+                    Box(Modifier.weight(1f)) {
+                        Txt(recoveryBanner, 12.sp, Pal.TEXT, bold = true, maxLines = 1)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             val filterRowState = rememberLazyListState()
             LaunchedEffect(warpCategory) {
                 filterRowState.animateScrollToItem((warpCategory.ordinal - 1).coerceAtLeast(0))

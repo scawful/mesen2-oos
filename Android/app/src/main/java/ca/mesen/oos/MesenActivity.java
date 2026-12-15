@@ -70,6 +70,7 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
     private static final String PREF_TURBO_SPEED = "turbo_speed";
     private static final String PREF_R2_CAPTURE = "r2_capture_mode";
     private static final String PREF_TOUCH_MENU = "touch_menu";
+    private static final String PREF_AUTO_RECOVERY = "auto_recovery";
     private static final String PREF_THEME = "ui_theme";
     private static final String HOME_SHORTCUT_ID = "oracle-open";
     private static final String HOME_SHORTCUT_PINNED = "ca.mesen.oos.HOME_SHORTCUT_PINNED";
@@ -81,6 +82,7 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
     private static final int TEAL = Color.parseColor("#63B3A0");
 
     private static MesenActivity sInstance;
+    private static volatile boolean sUncaughtHandlerInstalled;
 
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final FrameRateTracker mFrameRateTracker = new FrameRateTracker();
@@ -150,7 +152,11 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
     private volatile boolean mRecordInputHud;
     private volatile boolean mReplayBufferEnabled;
     private volatile boolean mTouchMenu = false;
+    private volatile boolean mAutoRecovery = true;
     private volatile String mThemeId = "twilight";
+    private final CrashRecovery mCrashRecovery = new CrashRecovery();
+    private volatile String mLastJumpLabel = "";
+    private final AtomicBoolean mRecoveryInProgress = new AtomicBoolean(false);
     private final Object mRomHashLock = new Object();
     private String mCachedRomHashKey = "";
     private String mCachedRomSha256 = "";
@@ -337,7 +343,10 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
         mRecordInputHud = prefs.getBoolean(PREF_REC_HUD, false);
         mReplayBufferEnabled = prefs.getBoolean(PREF_REPLAY_BUF, false);
         mTouchMenu = prefs.getBoolean(PREF_TOUCH_MENU, false);
+        mAutoRecovery = prefs.getBoolean(PREF_AUTO_RECOVERY, true);
         mThemeId = prefs.getString(PREF_THEME, "twilight");
+        installUncaughtCrashHandler();
+        mCrashRecovery.noteSafeTransition(SystemClock.elapsedRealtime());
         if (mThemeId == null || mThemeId.trim().isEmpty()) {
             mThemeId = "twilight";
         }
@@ -805,7 +814,12 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
 
     @Override
     public PlaytestShortcuts.LaunchResult launchPlaytestShortcut(PlaytestShortcuts.Card card) {
-        return PlaytestShortcuts.launchCard(card, new PlaytestShortcuts.Launcher() {
+        if (card != null) {
+            mLastJumpLabel = "playtest:" + card.title;
+        }
+        ensureHealthyBeforeAction();
+        mCrashRecovery.noteSafeTransition(SystemClock.elapsedRealtime());
+        PlaytestShortcuts.LaunchResult result = PlaytestShortcuts.launchCard(card, new PlaytestShortcuts.Launcher() {
             @Override
             public String currentRomPath() {
                 return MesenActivity.this.currentRomPath();
@@ -855,6 +869,8 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
                 }
             }
         });
+        mCrashRecovery.noteSafeTransition(SystemClock.elapsedRealtime());
+        return result;
     }
 
     @Override
@@ -1406,11 +1422,17 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
 
     @Override
     public boolean loadCaptureState(File stateFile) {
+        if (stateFile != null) {
+            mLastJumpLabel = "savestate:" + stateFile.getName();
+        }
+        ensureHealthyBeforeAction();
+        mCrashRecovery.noteSafeTransition(SystemClock.elapsedRealtime());
         boolean loaded = mNativeReady && !mDestroyed && stateFile != null
                 && MesenNative.loadStateFile(stateFile.getAbsolutePath());
         if (loaded) {
             mLastJump = new PlaySession.Jump("savestate:" + stateFile.getName(), stateFile.getName(),
                     "savestate", stateFile.getName(), "", stateFile.getName(), "", "");
+            mCrashRecovery.noteSafeTransition(SystemClock.elapsedRealtime());
         }
         return loaded;
     }
@@ -1446,6 +1468,7 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
             return;
         }
         mUiVisible = true;
+        mCrashRecovery.noteSafeTransition(SystemClock.elapsedRealtime());
         mUiHatY = 0;
         mUiHatX = 0;
         clearFastForward();
@@ -1469,6 +1492,7 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
     @Override
     public void uiClosed() {
         mUiVisible = false;
+        mCrashRecovery.noteSafeTransition(SystemClock.elapsedRealtime());
         mUiHatY = 0;
         mUiHatX = 0;
         if (mUiView != null) {
@@ -1520,6 +1544,8 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
         if (!MesenNative.loadRom(path)) {
             return false;
         }
+        mCrashRecovery.clearCrashFlag();
+        mCrashRecovery.noteSafeTransition(SystemClock.elapsedRealtime());
         rememberRom(path);
         applyTurboSpeed();
         applyPerformanceMode();
@@ -1546,6 +1572,8 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
     public void resetConsole() {
         if (mNativeReady) {
             MesenNative.resetEmu();
+            mCrashRecovery.clearCrashFlag();
+            mCrashRecovery.noteSafeTransition(SystemClock.elapsedRealtime());
         }
     }
 
@@ -1603,6 +1631,7 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
             case "rec_hud": return mRecordInputHud;
             case "replay": return mReplayBufferEnabled;
             case "touch_menu": return mTouchMenu;
+            case "auto_recovery": return mAutoRecovery;
             default: return false;
         }
     }
@@ -1625,6 +1654,7 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
             case "rec_hud": setRecordInputHud(on); break;
             case "replay": setReplayBufferEnabled(on); break;
             case "touch_menu": setTouchMenu(on); break;
+            case "auto_recovery": setAutoRecovery(on); break;
             default: break;
         }
     }
@@ -1636,6 +1666,7 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
         }
         Progression.Checkpoint target = mCheckpointData.find(id);
         if (target != null) {
+            mLastJumpLabel = "checkpoint:" + target.label;
             mLastJump = new PlaySession.Jump("checkpoint:" + target.id, target.id, "checkpoint",
                     target.label, "", "", target.id, "");
         }
@@ -1651,6 +1682,7 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
         if (preset == null || preset.checkpoint == null) {
             return;
         }
+        mLastJumpLabel = "preset:" + preset.name;
         runProgression(preset.checkpoint);
     }
 
@@ -1661,6 +1693,7 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
         }
         String kind = target.kind == Progression.Kind.AREA ? "warp-area" : "warp-entrance";
         String warpId = String.format(Locale.ROOT, "0x%02X", target.target & 0xFF);
+        mLastJumpLabel = "warp:" + target.label;
         mLastJump = new PlaySession.Jump(kind + ":" + warpId, warpId, kind, target.label, "", "", "", warpId);
         runBlockingAction("Warping to " + target.label + "…",
                 () -> Progression.warpOnly(target, Progression.LIVE));
@@ -1669,8 +1702,26 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
     @Override
     public void fallToDungeonRoom(int roomId) {
         String label = String.format(Locale.ROOT, "$%04X", roomId & 0xFFFF);
+        mLastJumpLabel = "room:" + label;
+        final int primeEntrance = findPrimeEntranceForRoom(roomId);
         runBlockingAction("Dropping into room " + label + "…",
-                () -> Progression.fallToRoom(roomId, Progression.LIVE));
+                () -> Progression.fallToRoom(roomId, primeEntrance, Progression.LIVE));
+    }
+
+    private int findPrimeEntranceForRoom(int roomId) {
+        if (mCheckpointData != null) {
+            for (Progression.Checkpoint cp : mCheckpointData.checkpoints) {
+                if (cp.kind == Progression.Kind.ENTRANCE && (cp.fallRoom == roomId || cp.room == roomId)) {
+                    return cp.target;
+                }
+            }
+            for (Progression.Checkpoint ent : mCheckpointData.entranceWarps) {
+                if (ent.kind == Progression.Kind.ENTRANCE && ent.room == roomId) {
+                    return ent.target;
+                }
+            }
+        }
+        return Progression.SAFE_INDOOR_ENTRANCE;
     }
 
     private void runProgression(final Progression.Checkpoint target) {
@@ -1690,7 +1741,10 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
         Thread worker = new Thread(() -> {
             String result;
             try {
+                ensureHealthyBeforeAction();
+                mCrashRecovery.noteSafeTransition(SystemClock.elapsedRealtime());
                 result = task.call();
+                mCrashRecovery.noteSafeTransition(SystemClock.elapsedRealtime());
             } catch (Exception e) {
                 result = "Failed: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
             }
@@ -1797,6 +1851,7 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
 
     private void markNativeReady() {
         mNativeReady = true;
+        mCrashRecovery.noteSafeTransition(SystemClock.elapsedRealtime());
         applyPresentMode();
         applyTurboSpeed();
         applyPerformanceMode();
@@ -2001,6 +2056,27 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
                 boolean recording = json.optBoolean("recording", false);
                 if (statusWriter != null) {
                     statusWriter.enqueue(json);
+                }
+                if (mAutoRecovery && !mProgressionBusy && !mUiVisible && !mRecoveryInProgress.get()) {
+                    CrashRecovery.Sample sample = new CrashRecovery.Sample(
+                            SystemClock.elapsedRealtime(),
+                            json.optLong("frames", -1L),
+                            json.optInt("snesFrame", -1),
+                            json.optInt("mode", -1),
+                            json.optInt("sub", -1),
+                            json.optInt("indoor", 0),
+                            json.optInt("room", 0),
+                            json.optInt("area", 0),
+                            json.optInt("linkX", 0),
+                            json.optInt("linkY", 0),
+                            json.optInt("health", 0),
+                            paused,
+                            !rom.isEmpty(),
+                            mUiVisible);
+                    CrashRecovery.Trigger trigger = mCrashRecovery.observe(sample);
+                    if (trigger != null) {
+                        triggerAutoCrashRecovery(trigger);
+                    }
                 }
                 mHandler.post(() -> {
                     if (mDestroyed) {
@@ -2229,6 +2305,134 @@ public class MesenActivity extends SDLActivity implements OracleUi.Host {
         mTouchMenu = enabled;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(PREF_TOUCH_MENU, enabled).apply();
         mHandler.post(this::applyTouchMenuState);
+    }
+
+    private void setAutoRecovery(boolean enabled) {
+        mAutoRecovery = enabled;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(PREF_AUTO_RECOVERY, enabled).apply();
+        mCrashRecovery.noteSafeTransition(SystemClock.elapsedRealtime());
+    }
+
+    private String appVersionName() {
+        android.content.pm.PackageInfo info = packageInfo();
+        return info == null || info.versionName == null ? "" : info.versionName;
+    }
+
+    private void installUncaughtCrashHandler() {
+        if (sUncaughtHandlerInstalled) {
+            return;
+        }
+        sUncaughtHandlerInstalled = true;
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+            try {
+                MesenActivity cur = sInstance;
+                if (cur != null) {
+                    CrashRecovery.writeUncaughtCrashNote(
+                            cur.capturesDir(),
+                            throwable,
+                            cur.currentRomPath(),
+                            cur.mLastJumpLabel,
+                            cur.appVersionName(),
+                            System.currentTimeMillis());
+                }
+            } catch (Throwable ignored) {
+            }
+            if (previous != null) {
+                previous.uncaughtException(thread, throwable);
+            }
+        });
+    }
+
+    private void ensureHealthyBeforeAction() {
+        if (!mNativeReady || mDestroyed) {
+            return;
+        }
+        if (!mCrashRecovery.isFlaggedCrashed() && !mCrashRecovery.isStalled()) {
+            return;
+        }
+        Log.w(TAG, "Pre-action health reset (flagged=" + mCrashRecovery.isFlaggedCrashed()
+                + " stalled=" + mCrashRecovery.isStalled() + ")");
+        MesenNative.resetEmu();
+        mCrashRecovery.clearCrashFlag();
+        mCrashRecovery.noteSafeTransition(SystemClock.elapsedRealtime());
+        try {
+            Thread.sleep(400L);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void triggerAutoCrashRecovery(final CrashRecovery.Trigger trigger) {
+        if (trigger == null || mDestroyed || !mNativeReady) {
+            return;
+        }
+        if (!mRecoveryInProgress.compareAndSet(false, true)) {
+            return;
+        }
+        Log.e(TAG, "SNES crash/hang detected (" + trigger.reason + "): " + trigger.detail);
+        Thread recovery = new Thread(() -> {
+            try {
+                long wallNow = System.currentTimeMillis();
+                File crashDir = CrashRecovery.createCrashFolder(capturesDir(), wallNow);
+                try {
+                    MesenNative.takeScreenshot(new File(crashDir, "crash.png").getAbsolutePath());
+                } catch (Throwable ignored) {
+                }
+                try {
+                    MesenNative.saveStateFile(new File(crashDir, "crash_state.mss").getAbsolutePath());
+                } catch (Throwable ignored) {
+                }
+                String romPath = currentRomPath();
+                String romBuild = romPath == null ? "" : RomLibrary.buildId(new File(romPath));
+                CrashRecovery.ReportData report = new CrashRecovery.ReportData(
+                        wallNow,
+                        trigger.reason,
+                        romPath == null ? "" : romPath,
+                        currentRomSha256(),
+                        romBuild,
+                        mLastJumpLabel,
+                        trigger.sample,
+                        appVersionName());
+                CrashRecovery.writeCrashReport(crashDir, report);
+                mHandler.post(() -> {
+                    if (!mDestroyed) {
+                        clearFastForward();
+                        clearCaptureHotkeys();
+                    }
+                });
+                int beforeSnesFrame = MesenNative.readByte(Progression.SNES_FRAME);
+                MesenNative.resetEmu();
+                try {
+                    Thread.sleep(350L);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+                int afterSnesFrame = MesenNative.readByte(Progression.SNES_FRAME);
+                if (afterSnesFrame == beforeSnesFrame && romPath != null && new File(romPath).isFile()) {
+                    bootRom(romPath, false);
+                    try {
+                        Thread.sleep(300L);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                mCrashRecovery.clearCrashFlag();
+                mCrashRecovery.noteSafeTransition(SystemClock.elapsedRealtime());
+                final String banner = "SNES crash recovered · report saved · console reset";
+                mHandler.post(() -> {
+                    if (!mDestroyed && mUi != null) {
+                        mUi.openWarpsAfterCrashRecovery(banner);
+                    }
+                });
+            } catch (Throwable t) {
+                Log.e(TAG, "Auto crash recovery failed", t);
+            } finally {
+                mRecoveryInProgress.set(false);
+            }
+        }, "oos-crash-recovery");
+        recovery.setDaemon(true);
+        recovery.start();
     }
 
     private void syncReplayBuffer() {

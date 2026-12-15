@@ -273,6 +273,58 @@ public final class PlaytestShortcutsTest {
             check(PlaytestShortcuts.sha256Hex(temp.resolve("does_not_exist").toFile()).isEmpty(),
                     "sha256Hex returns empty string on missing file");
 
+            // 9. SHA-pinned ROM resolution across multiple romRoots (reproduces RP5 stale internal ROM bug)
+            Path staleInternalRoot = Files.createDirectory(temp.resolve("internal_roms"));
+            Path freshExternalRoot = Files.createDirectory(temp.resolve("external_roms"));
+            File staleMainRom = staleInternalRoot.resolve("Oracle - Main.sfc").toFile();
+            File freshMainRom = freshExternalRoot.resolve("Oracle - Main.sfc").toFile();
+            Files.write(staleMainRom.toPath(), "STALE-NOV21-ROM-BYTES".getBytes(StandardCharsets.UTF_8));
+            Files.write(freshMainRom.toPath(), "FRESH-B102-ROM-BYTES".getBytes(StandardCharsets.UTF_8));
+            staleMainRom.setLastModified(1_700_000_000_000L);
+            freshMainRom.setLastModified(1_765_800_000_000L);
+            String freshSha = PlaytestShortcuts.sha256Hex(freshMainRom);
+
+            File shaCardDir = writeCard(extPlaytest, "01_sha_pinned",
+                    "{\"id\":\"01_sha_pinned\",\"title\":\"Captain Phantom\",\"rom\":\"Oracle - Main.sfc\","
+                            + "\"rom_sha256\":\"" + freshSha + "\",\"build\":\"v0.9.0-b102\",\"order\":1}");
+            Files.write(new File(shaCardDir, "state.mss").toPath(), "MSS-B102".getBytes(StandardCharsets.UTF_8));
+            PlaytestShortcuts.Card shaCard = PlaytestShortcuts.parseCard(shaCardDir,
+                    new String(Files.readAllBytes(new File(shaCardDir, "card.json").toPath()), StandardCharsets.UTF_8));
+
+            // Even when staleInternalRoot comes FIRST and is currently running, SHA-pinned card must switch to freshExternalRoot!
+            launcher.romRoots = new File[] {staleInternalRoot.toFile(), freshExternalRoot.toFile()};
+            launcher.currentRom = staleMainRom.getAbsolutePath();
+            launcher.calls.clear();
+            PlaytestShortcuts.LaunchResult shaRes = PlaytestShortcuts.launchCard(shaCard, launcher);
+            check(shaRes.ok && shaRes.romPath.equals(freshMainRom.getAbsolutePath()),
+                    "SHA-pinned card resolves matching ROM in second root instead of stale first root");
+            check(launcher.calls.equals(Arrays.asList("boot:Oracle - Main.sfc", "settle", "state:state.mss")),
+                    "Switches from stale ROM to SHA-matched ROM before loading state: " + launcher.calls);
+
+            // When currentRom ALREADY matches rom_sha256, keeps running ROM with zero reboot!
+            launcher.currentRom = freshMainRom.getAbsolutePath();
+            launcher.calls.clear();
+            PlaytestShortcuts.LaunchResult keepRes = PlaytestShortcuts.launchCard(shaCard, launcher);
+            check(keepRes.ok && launcher.calls.equals(Arrays.asList("state:state.mss")),
+                    "Already-matching currentRom skips reboot and loads state directly: " + launcher.calls);
+
+            // When NO ROM matches rom_sha256 and card has state.mss, REFUSE cleanly (never slam state onto wrong ROM!)
+            launcher.romRoots = new File[] {staleInternalRoot.toFile()};
+            launcher.currentRom = staleMainRom.getAbsolutePath();
+            launcher.calls.clear();
+            PlaytestShortcuts.LaunchResult refuseRes = PlaytestShortcuts.launchCard(shaCard, launcher);
+            check(!refuseRes.ok && refuseRes.message.contains("ROM mismatch")
+                    && refuseRes.message.contains("v0.9.0-b102")
+                    && refuseRes.message.contains(freshSha.substring(0, 8)),
+                    "Refuses to load state.mss when no ROM matches rom_sha256: " + refuseRes.message);
+            check(launcher.calls.isEmpty(), "Refused SHA mismatch makes zero boot/loadState calls");
+
+            // Unpinned card (no rom_sha256) across multiple roots picks newest lastModified() copy
+            File newestResolved = PlaytestShortcuts.resolveRom("Oracle - Main.sfc",
+                    new File[] {staleInternalRoot.toFile(), freshExternalRoot.toFile()});
+            check(newestResolved != null && newestResolved.getAbsolutePath().equals(freshMainRom.getAbsolutePath()),
+                    "Unpinned resolveRom prefers newest lastModified() copy across roots");
+
             System.out.println("PlaytestShortcutsTest: " + checks + " checks passed");
         } finally {
             try (Stream<Path> paths = Files.walk(temp)) {

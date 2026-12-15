@@ -86,13 +86,25 @@ public final class Progression {
         void resume();
         /** True when the emulator is already paused (the pause menu is open). */
         default boolean isPaused() { return false; }
+        /** True when the host can actively reset and pulse Start/A/B for auto-recovery. */
+        default boolean supportsRecoveryControls() { return false; }
+        /** Power-cycles / resets the SNES console cleanly. */
+        default void reset() {}
+        /** Pulses a virtual SNES button (BTN_START / BTN_A / BTN_B) for {@code holdMs}. */
+        default void pulseButton(int buttonId, long holdMs) {}
         long nowMs();
         void sleepMs(long ms);
     }
 
     static final int MODULE = 0x7E0010;
     static final int SUBMODULE = 0x7E0011;
+    static final int SNES_FRAME = 0x7E001A;
     static final int INDOORS = 0x7E001B;
+    static final int MAX_VALID_MODULE = 0x1B;
+    static final int BTN_START = 1;
+    static final int BTN_A = 2;
+    static final int BTN_B = 3;
+    static final int SAFE_INDOOR_ENTRANCE = 0x01;
     static final int BRIGHTNESS = 0x7E0013;
     static final int FALL_STATE = 0x7E005C;
     static final int LINK_STATE = 0x7E005D;
@@ -128,6 +140,10 @@ public final class Progression {
     static final long WAIT_TIMEOUT_MS = 15000;
     static final long WAIT_SETTLE_MS = 300;
     static final long WAIT_POLL_MS = 50;
+    static final long ENSURE_PLAYABLE_TIMEOUT_MS = 12000;
+    static final long NMI_CHECK_MS = 180;
+    static final long BUTTON_HOLD_MS = 85;
+    static final long FILE_SELECT_STUCK_MS = 4500;
 
     private Progression() {}
 
@@ -149,6 +165,102 @@ public final class Progression {
                     "Resume normal play first (module $%02X sub $%02X)", module, sub);
         }
         return null;
+    }
+
+    private static boolean isNmiFrozen(Host host) {
+        int f0 = host.readByte(SNES_FRAME);
+        if (f0 < 0) {
+            return false;
+        }
+        host.sleepMs(NMI_CHECK_MS);
+        int f1 = host.readByte(SNES_FRAME);
+        return f1 >= 0 && f1 == f0;
+    }
+
+    /**
+     * Brings the SNES into settled normal gameplay ({@code module $07/$09/$0B, sub $00})
+     * before applying a warp or checkpoint.
+     *
+     * <p>When {@link Host#supportsRecoveryControls()} is true:
+     * <ul>
+     *   <li>Frozen NMI ({@code $7E001A}) or crash module ({@code > 0x1B}): resets the console first.</li>
+     *   <li>Title / Attract / File Select ({@code $00..$05}): pulses Start/A to enter File 1.</li>
+     *   <li>Item Subscreen / Dialogue ({@code $0E}): pulses Start/B to return to play.</li>
+     *   <li>Mid-transition ({@code sub != 0} or transition module): waits cleanly for settle.</li>
+     * </ul>
+     */
+    static String ensurePlayable(Host host) {
+        if (host.isPaused()) {
+            host.resume();
+        }
+        int module = host.readByte(MODULE);
+        int sub = host.readByte(SUBMODULE);
+        if (module < 0 || sub < 0) {
+            return "Could not read the game state";
+        }
+        if (!host.supportsRecoveryControls()) {
+            return idleProblem(host);
+        }
+
+        boolean needsReset = module > MAX_VALID_MODULE || isNmiFrozen(host);
+        if (needsReset) {
+            host.reset();
+            host.sleepMs(400);
+        }
+
+        long deadline = host.nowMs() + ENSURE_PLAYABLE_TIMEOUT_MS;
+        long fileSelectSince = -1L;
+        int pulseStep = 0;
+
+        while (host.nowMs() < deadline) {
+            module = host.readByte(MODULE);
+            sub = host.readByte(SUBMODULE);
+            if (module < 0 || sub < 0) {
+                return "Could not read the game state";
+            }
+            if (isPlayModule(module) && sub == 0) {
+                host.sleepMs(WAIT_SETTLE_MS);
+                int m2 = host.readByte(MODULE);
+                int s2 = host.readByte(SUBMODULE);
+                if (isPlayModule(m2) && s2 == 0) {
+                    return null;
+                }
+                continue;
+            }
+            if (module > MAX_VALID_MODULE) {
+                host.reset();
+                host.sleepMs(400);
+                fileSelectSince = -1L;
+                continue;
+            }
+            if (module <= 0x05) {
+                if (module == 0x01) {
+                    if (fileSelectSince < 0L) {
+                        fileSelectSince = host.nowMs();
+                    } else if (host.nowMs() - fileSelectSince >= FILE_SELECT_STUCK_MS) {
+                        return "Create a save file in Slot 1 first (File Select empty)";
+                    }
+                } else {
+                    fileSelectSince = -1L;
+                }
+                int btn = (pulseStep % 2 == 0) ? BTN_START : BTN_A;
+                pulseStep++;
+                host.pulseButton(btn, BUTTON_HOLD_MS);
+                host.sleepMs(250);
+                continue;
+            }
+            fileSelectSince = -1L;
+            if (module == MOD_MESSAGE) {
+                int btn = (pulseStep % 2 == 0) ? BTN_START : BTN_B;
+                pulseStep++;
+                host.pulseButton(btn, BUTTON_HOLD_MS);
+                host.sleepMs(200);
+                continue;
+            }
+            // Mid-transition or non-zero submodule: let the engine finish settling.
+            host.sleepMs(WAIT_POLL_MS);
+        }
+        return idleProblem(host);
     }
 
     /** Final byte per address after applying a checkpoint's writes to current values. */
@@ -393,7 +505,7 @@ public final class Progression {
     static String apply(Checkpoint cp, Host host) {
         List<String> steps = new ArrayList<>();
         try {
-            String idle = idleProblem(host);
+            String idle = ensurePlayable(host);
             if (idle != null) return idle;
             requireActiveSlot(host); // refuse before writing anything
             Map<Integer, Integer> expected = resolveBytes(cp, host);
@@ -429,7 +541,7 @@ public final class Progression {
         if (target == null) return "No warp target selected";
         List<String> steps = new ArrayList<>();
         try {
-            String idle = idleProblem(host);
+            String idle = ensurePlayable(host);
             if (idle != null) return idle;
             requireNoSpawnFollower(host);
             if (target.area >= 0 && target.area < 0x80) {
@@ -461,14 +573,34 @@ public final class Progression {
 
     /** Drops Link into dungeon/interior room ID $0000-$0127 via Module $07 Submode $15. */
     public static String fallToRoom(int roomId, Host host) {
+        return fallToRoom(roomId, SAFE_INDOOR_ENTRANCE, host);
+    }
+
+    /**
+     * Drops Link into dungeon/interior room ID $0000-$0127 from anywhere (overworld, title,
+     * subscreen, or dungeon). If currently outside Module $07, enters an interior entrance
+     * first so the SNES room-fall handler always succeeds cleanly.
+     */
+    public static String fallToRoom(int roomId, int primeEntrance, Host host) {
         if (roomId < 0 || roomId > MAX_ROOM_ID) {
             return String.format(Locale.ROOT, "Room $%04X out of range ($0000-$0127)", roomId);
         }
         try {
-            String idle = idleProblem(host);
+            String idle = ensurePlayable(host);
             if (idle != null) return idle;
             if (host.readByte(MODULE) != MOD_DUNGEON) {
-                return "Enter a dungeon/interior (module $07) before room fall";
+                int entry = primeEntrance >= 0 ? primeEntrance : SAFE_INDOOR_ENTRANCE;
+                reloadWarp(host, entry);
+                if (!waitPlay(host, MOD_DUNGEON, MOD_MESSAGE)) {
+                    throw new Failure(String.format(Locale.ROOT,
+                            "Could not enter interior $%02X before room fall; %s", entry, describe(host)));
+                }
+                if (host.readByte(MODULE) == MOD_MESSAGE && host.supportsRecoveryControls()) {
+                    String ready = ensurePlayable(host);
+                    if (ready != null) {
+                        throw new Failure(ready);
+                    }
+                }
             }
             fall(host, roomId);
             if (!waitPlay(host, MOD_DUNGEON, MOD_MESSAGE)) {
@@ -527,6 +659,18 @@ public final class Progression {
         public void resume() { MesenNative.resumeEmu(); }
         public boolean isPaused() {
             return MediaCapture.boolField(MediaCapture.parseObjectSafe(MesenNative.statusJson(false)), "paused", false);
+        }
+        public boolean supportsRecoveryControls() { return true; }
+        public void reset() { MesenNative.resetEmu(); }
+        public void pulseButton(int buttonId, long holdMs) {
+            if (!MesenNative.setVirtualButton(buttonId, true)) {
+                return;
+            }
+            try {
+                sleepMs(holdMs);
+            } finally {
+                MesenNative.setVirtualButton(buttonId, false);
+            }
         }
         public long nowMs() { return System.currentTimeMillis(); }
         public void sleepMs(long ms) {

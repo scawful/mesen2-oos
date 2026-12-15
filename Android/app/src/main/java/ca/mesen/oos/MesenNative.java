@@ -48,4 +48,6 @@ public final class MesenNative {
     public static native boolean isRenderAccelerated();
     /** Writes Clang instrumentation profile when built with YAZE_PGO_GENERATE. */
     public static native boolean dumpPgoProfile();
+    /** Sets virtual SNES button state (1=Start, 2=A, 3=B) without enabling debugger overhead. */
+    public static native boolean setVirtualButton(int buttonId, boolean pressed);
 }

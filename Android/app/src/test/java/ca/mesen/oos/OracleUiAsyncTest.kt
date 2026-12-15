@@ -36,7 +36,7 @@ class OracleUiAsyncTest {
         var replayActive = false
         var overlayMask = 0
         var steppedFrames = 0
-        val toggleValues = hashMapOf("r2_capture" to false, "touch_menu" to false)
+        val toggleValues = hashMapOf("r2_capture" to false, "touch_menu" to false, "auto_recovery" to true)
         val activeCheatAddrs = HashMap<Int, Int>()
         val warpedTargets = ArrayList<Progression.Checkpoint>()
         val fakeMemory = object : Inventory.Memory {
@@ -708,5 +708,35 @@ class OracleUiAsyncTest {
         assertEquals("showcase_main.png", ui.resolvedPreviewAsset("full"))
         assertNotNull(ui.resolvedPreviewAsset("lyra_sea_korl"))
         assertNotNull(ui.resolvedPreviewAsset("sw_81_korok_cove"))
+    }
+
+    @Test
+    fun crashRecoveryOpensWarpsWithBannerAndAutoRecoveryDefaultsOn() {
+        val temp = Files.createTempDirectory("oracle-ui-recovery").toFile()
+        val roms = File(temp, "Roms").apply { mkdirs() }
+        val states = File(temp, "SaveStates").apply { mkdirs() }
+        val saves = File(temp, "Saves").apply { mkdirs() }
+        val rom = File(roms, "Oracle - Main.sfc").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val host = TestHost(roms, states, saves).apply {
+            ready = true
+            currentRom = rom.path
+        }
+        assertTrue(host.setting("auto_recovery"))
+
+        val mainQueue = ConcurrentLinkedQueue<Runnable>()
+        val ui = OracleUi(host) { r -> mainQueue.add(r) }
+        val banner = "SNES crash recovered · report saved · console reset"
+        ui.openWarpsAfterCrashRecovery(banner)
+        pump(mainQueue) { !ui.isLoadingLibrary }
+
+        assertTrue(ui.isOpen)
+        assertEquals(RailItem.PLAY, ui.currentRailItem)
+        assertTrue(ui.isInPanel)
+        assertEquals(banner, ui.currentRecoveryBanner)
+        assertEquals(banner, ui.currentStatus)
+
+        ui.close()
+        assertFalse(ui.isOpen)
+        assertEquals("", ui.currentRecoveryBanner)
     }
 }

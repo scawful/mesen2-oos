@@ -342,7 +342,45 @@ public final class PlaytestShortcuts {
         return new File(liveSrm.getPath() + USER_BACKUP_SUFFIX);
     }
 
-    /** Resolves a card's {@code rom} specification across the configured ROM roots. */
+    /** Result of resolving the target ROM file for a playtest shortcut card. */
+    public static final class RomResolution {
+        public final File file;
+        public final String error;
+
+        private RomResolution(File file, String error) {
+            this.file = file;
+            this.error = error;
+        }
+
+        static RomResolution found(File file) {
+            return new RomResolution(file, null);
+        }
+
+        static RomResolution failed(String error) {
+            return new RomResolution(null, error);
+        }
+    }
+
+    /** True when two hex SHA-256 digests match (exact or >=8-char prefix). */
+    static boolean shaMatches(String expectedHex, String actualHex) {
+        String exp = cleanHex(expectedHex);
+        String act = cleanHex(actualHex);
+        if (exp.isEmpty() || act.isEmpty()) {
+            return false;
+        }
+        if (exp.equals(act)) {
+            return true;
+        }
+        if (exp.length() >= MIN_SHA_PREFIX_LEN && act.startsWith(exp)) {
+            return true;
+        }
+        return act.length() >= MIN_SHA_PREFIX_LEN && exp.startsWith(act);
+    }
+
+    /**
+     * Resolves a card's {@code rom} specification across the configured ROM roots,
+     * picking the newest {@code lastModified()} copy when multiple roots share a name.
+     */
     public static File resolveRom(String romSpec, File[] romRoots) {
         if (romSpec == null) {
             return null;
@@ -363,26 +401,151 @@ public final class PlaytestShortcuts {
             return null;
         }
         List<File> discovered = RomFiles.discover(romRoots);
+        File bestExact = null;
+        File bestCaseInsensitive = null;
         for (File candidate : discovered) {
             if (candidate.getName().equals(trimmed)) {
-                return candidate;
+                if (bestExact == null || candidate.lastModified() > bestExact.lastModified()) {
+                    bestExact = candidate;
+                }
+            } else if (candidate.getName().equalsIgnoreCase(trimmed)) {
+                if (bestCaseInsensitive == null
+                        || candidate.lastModified() > bestCaseInsensitive.lastModified()) {
+                    bestCaseInsensitive = candidate;
+                }
             }
         }
-        for (File candidate : discovered) {
-            if (candidate.getName().equalsIgnoreCase(trimmed)) {
-                return candidate;
-            }
+        if (bestExact != null) {
+            return bestExact;
         }
+        if (bestCaseInsensitive != null) {
+            return bestCaseInsensitive;
+        }
+        File bestDirect = null;
         for (File root : romRoots) {
             if (root == null || !root.isDirectory()) {
                 continue;
             }
             File direct = existingInside(root, trimmed);
-            if (direct != null) {
-                return direct;
+            if (direct != null && (bestDirect == null || direct.lastModified() > bestDirect.lastModified())) {
+                bestDirect = direct;
             }
         }
-        return null;
+        return bestDirect;
+    }
+
+    /**
+     * Resolves the target ROM for a shortcut card with strict SHA-256 verification.
+     *
+     * <p>When {@code card.romSha256} is declared:
+     * <ol>
+     *   <li>Keeps {@code currentRomPath} if its SHA-256 already matches (no reboot).</li>
+     *   <li>Otherwise scans all {@code romRoots} and picks the SHA-matching ROM (preferring
+     *       matching filename, then newest {@code lastModified()}).</li>
+     *   <li>If no ROM matches and the card loads a {@code .mss} savestate, refuses cleanly so
+     *       a savestate is never slammed onto an incompatible ROM.</li>
+     * </ol>
+     */
+    public static RomResolution resolveRomFile(Card card, String currentRomPath, File[] romRoots) {
+        if (card == null) {
+            return RomResolution.failed("No playtest shortcut selected.");
+        }
+        File currentFile = (currentRomPath != null && !currentRomPath.trim().isEmpty())
+                ? new File(currentRomPath.trim())
+                : null;
+        if (currentFile != null && !currentFile.isFile()) {
+            currentFile = null;
+        }
+
+        String expectedSha = cleanHex(card.romSha256);
+        String romSpec = card.rom == null ? "" : card.rom.trim();
+        boolean expectsState = card.hasState() || card.stateExplicit;
+
+        if (!expectedSha.isEmpty()) {
+            String curSha = currentFile != null ? sha256Hex(currentFile) : "";
+            if (currentFile != null && shaMatches(expectedSha, curSha)) {
+                return RomResolution.found(currentFile);
+            }
+
+            List<File> candidates = new ArrayList<>();
+            Set<String> seen = new HashSet<>();
+            if (romRoots != null) {
+                for (File f : RomFiles.discover(romRoots)) {
+                    if (seen.add(canonicalKey(f))) {
+                        candidates.add(f);
+                    }
+                }
+                if (!romSpec.isEmpty() && !romSpec.contains("..")) {
+                    if (romSpec.startsWith("/")) {
+                        File abs = new File(romSpec);
+                        if (abs.isFile() && seen.add(canonicalKey(abs))) {
+                            candidates.add(abs);
+                        }
+                    } else {
+                        for (File root : romRoots) {
+                            if (root == null || !root.isDirectory()) {
+                                continue;
+                            }
+                            File direct = existingInside(root, romSpec);
+                            if (direct != null && seen.add(canonicalKey(direct))) {
+                                candidates.add(direct);
+                            }
+                        }
+                    }
+                }
+            }
+
+            File bestNamedMatch = null;
+            File bestAnyMatch = null;
+            for (File f : candidates) {
+                if (!shaMatches(expectedSha, sha256Hex(f))) {
+                    continue;
+                }
+                boolean nameMatches = !romSpec.isEmpty() && f.getName().equalsIgnoreCase(new File(romSpec).getName());
+                if (nameMatches) {
+                    if (bestNamedMatch == null || f.lastModified() > bestNamedMatch.lastModified()) {
+                        bestNamedMatch = f;
+                    }
+                }
+                if (bestAnyMatch == null || f.lastModified() > bestAnyMatch.lastModified()) {
+                    bestAnyMatch = f;
+                }
+            }
+            if (bestNamedMatch != null) {
+                return RomResolution.found(bestNamedMatch);
+            }
+            if (bestAnyMatch != null) {
+                return RomResolution.found(bestAnyMatch);
+            }
+
+            if (expectsState) {
+                String shortExp = expectedSha.length() > 8 ? expectedSha.substring(0, 8) : expectedSha;
+                String reqLabel = card.build.isEmpty()
+                        ? "(" + shortExp + ")"
+                        : card.build + " (" + shortExp + ")";
+                String curLabel = curSha.isEmpty()
+                        ? "none"
+                        : (curSha.length() > 8 ? curSha.substring(0, 8) : curSha);
+                return RomResolution.failed(
+                        "ROM mismatch: state requires " + reqLabel + ", running " + curLabel);
+            }
+        }
+
+        if (!romSpec.isEmpty()) {
+            if (currentFile != null && !romSpec.contains("/") && currentFile.getName().equalsIgnoreCase(romSpec)) {
+                return RomResolution.found(currentFile);
+            }
+            File resolved = resolveRom(romSpec, romRoots);
+            if (resolved == null || !resolved.isFile()) {
+                return RomResolution.failed("ROM not found: " + romSpec);
+            }
+            return RomResolution.found(resolved);
+        }
+
+        if (currentFile == null) {
+            return RomResolution.failed("Load a ROM first to launch this shortcut.");
+        }
+        return RomResolution.found(currentFile);
     }
 
     /**
@@ -398,21 +561,12 @@ public final class PlaytestShortcuts {
 
         String currentPath = launcher.currentRomPath();
         boolean romSpecified = !card.rom.isEmpty();
-        File targetRom;
-        if (romSpecified) {
-            targetRom = resolveRom(card.rom, launcher.romRoots());
-            if (targetRom == null || !targetRom.isFile()) {
-                return LaunchResult.failure("ROM not found: " + card.rom);
-            }
-        } else {
-            if (currentPath == null || currentPath.isEmpty()) {
-                return LaunchResult.failure("Load a ROM first to launch this shortcut.");
-            }
-            targetRom = new File(currentPath);
-            if (!targetRom.isFile()) {
-                return LaunchResult.failure("Current ROM file is missing: " + targetRom.getName());
-            }
+        RomResolution resolution = resolveRomFile(card, currentPath, launcher.romRoots());
+        if (resolution.file == null) {
+            return LaunchResult.failure(
+                    resolution.error != null ? resolution.error : "ROM not found.");
         }
+        File targetRom = resolution.file;
 
         File srmFile = null;
         if (!card.srmName.isEmpty()) {

@@ -66,6 +66,7 @@ extern "C" {
 	uint32_t HandheldGetDebugOverlayMask();
 	void HandheldSetRamCheats(const uint32_t* addrs, const uint8_t* values, uint32_t count);
 	bool HandheldStepFrames(uint32_t frames);
+	void SetKeyState(uint16_t scanCode, bool state);
 	void Pause();
 	void Resume();
 	void* RegisterNotificationCallback(void (*callback)(int, void*));
@@ -1251,6 +1252,27 @@ extern "C" JNIEXPORT jboolean JNICALL Java_ca_mesen_oos_MesenNative_stepFrames(
 	jint frames
 ) {
 	return HandheldStepFrames(static_cast<uint32_t>(std::max(1, frames))) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_ca_mesen_oos_MesenNative_setVirtualButton(
+	JNIEnv*,
+	jclass,
+	jint buttonId,
+	jboolean pressed
+) {
+	const char* keyName = nullptr;
+	switch(buttonId) {
+		case 1: keyName = "Enter"; break; // Mapping2.Start
+		case 2: keyName = "X"; break;     // Mapping2.A
+		case 3: keyName = "Z"; break;     // Mapping2.B
+		default: return JNI_FALSE;
+	}
+	uint16_t code = KeyManager::GetKeyCode(keyName);
+	if(code == 0) {
+		return JNI_FALSE;
+	}
+	SetKeyState(code, pressed == JNI_TRUE);
+	return JNI_TRUE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_ca_mesen_oos_MesenNative_dumpPgoProfile(

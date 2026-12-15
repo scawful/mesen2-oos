@@ -46,8 +46,8 @@ android {
         targetSdk 30
         // Shipping = PGO optimize (must outrank generate + non-PGO handheld).
         // generate is lower so train installs can replace shipping with -d.
-        versionCode pgoMode == "optimize" ? 1986 : (pgoMode == "generate" ? 1985 : 1984)
-        versionName pgoMode == "optimize" ? "0.1.60-pgo" : (pgoMode == "generate" ? "0.1.60-pgo-gen" : "0.1.60")
+        versionCode pgoMode == "optimize" ? 1987 : (pgoMode == "generate" ? 1986 : 1985)
+        versionName pgoMode == "optimize" ? "0.1.61-pgo" : (pgoMode == "generate" ? "0.1.61-pgo-gen" : "0.1.61")
         ndk {
             abiFilters 'arm64-v8a'
         }
